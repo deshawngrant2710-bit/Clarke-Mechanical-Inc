@@ -21,6 +21,7 @@ const GROUP_ICON = {
   'Job walkthrough': Briefcase,
   Portals: ShieldCheck,
   Cleanup: Sparkles,
+  Housekeeping: Sparkles,
   Security: ShieldAlert,
   'Screens & buttons': Smartphone,
   Integrations: Plug,

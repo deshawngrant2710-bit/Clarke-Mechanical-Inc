@@ -169,4 +169,21 @@ router.get('/logs', async (req, res) => {
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
+// GET /api/diagnostics/trash — what the bot's housekeeping removed in the last 30 days.
+router.get('/trash', async (req, res) => {
+  try {
+    const rows = (await list('cleanup_trash')).sort((a, b) => (b.removed_at || '').localeCompare(a.removed_at || ''));
+    res.json(rows.map(t => ({ id: t.id, collection: t.collection, name: t.record?.name || null, reason: t.reason, removed_at: t.removed_at })));
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+// POST /api/diagnostics/trash/:id/restore — put a removed record back.
+router.post('/trash/:id/restore', async (req, res) => {
+  try {
+    const r = await require('../lib/housekeeping').restore(req.params.id);
+    if (!r) return res.status(404).json({ error: 'Not found in the recycle bin' });
+    res.json({ ok: true, ...r });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
 module.exports = router;

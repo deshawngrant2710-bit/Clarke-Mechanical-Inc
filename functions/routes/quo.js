@@ -8,7 +8,7 @@
 // event: call.summary.completed
 const express = require('express');
 const { v4: uuid } = require('uuid');
-const { list, create, findOne } = require('../lib/db');
+const { list, create, findOne, findWhere } = require('../lib/db');
 const { toE164 } = require('../lib/sms');
 const { notify } = require('../lib/notify');
 
@@ -47,6 +47,21 @@ function pick(fields, needles) {
   return null;
 }
 
+// (718) 555-0101 from +17185550101 — used to label a caller who gave no name.
+function prettyPhone(p) {
+  const d = String(p || '').replace(/\D/g, '').replace(/^1(?=\d{10}$)/, '');
+  return d.length === 10 ? `(${d.slice(0, 3)}) ${d.slice(3, 6)}-${d.slice(6)}` : String(p || '');
+}
+
+// The caller's own number (caller ID), from the call record Quo already sent us.
+async function callerIdFor(callId) {
+  if (!callId) return null;
+  try {
+    const c = (await findWhere('comm_calls', 'quo_id', callId))[0];
+    return c && c.direction !== 'out' ? (c.contact || c.from || null) : null;
+  } catch { return null; }
+}
+
 function toText(arr) {
   if (!arr) return '';
   return (Array.isArray(arr) ? arr : [arr]).filter(Boolean).map(String).join(' ');
@@ -70,10 +85,13 @@ router.post('/call-summary', async (req, res) => {
     }
 
     const fields = jobFields(summary);
-    const name = pick(fields, ['name']) || 'Phone caller';
-    const phoneRaw = pick(fields, ['phone', 'callback', 'number', 'mobile', 'cell']);
+    const nameGiven = pick(fields, ['name']);
+    // The number the caller gave; if they gave none, fall back to their caller ID.
+    const phoneRaw = pick(fields, ['phone', 'callback', 'number', 'mobile', 'cell']) || await callerIdFor(callId);
     const phone = phoneRaw ? (toE164(phoneRaw) || phoneRaw) : null;
     const email = pick(fields, ['email']);
+    // Never file anyone as a bare "Phone caller": use their name, or else their number.
+    const name = nameGiven || (phone ? `Caller ${prettyPhone(phone)}` : 'Unknown caller');
     const address = pick(fields, ['address', 'location']);
     const problem = pick(fields, ['problem', 'issue', 'reason', 'describe', 'need', 'work', 'repair']);
     const preferred = pick(fields, ['time', 'window', 'when', 'preferred', 'day', 'schedule']);
@@ -129,6 +147,22 @@ router.post('/call-summary', async (req, res) => {
     if (!customer && phone) {
       const target = toE164(phone);
       customer = (await list('customers')).find(c => c.phone && toE164(c.phone) === target) || null;
+    }
+    // A caller who left no name AND no way to reach them is not a customer record —
+    // creating one just clutters Customers with empty "Phone caller" entries. File an
+    // office To-Do with the call summary instead (the call itself is in Messages & Calls).
+    if (!customer && !nameGiven && !phone && !email) {
+      const task = await create('tasks', uuid(), {
+        title: `Phone request — caller left no name or number${isUrgent ? ' (URGENT)' : ''}`,
+        notes: [description, 'No contact details were captured. Check Messages & Calls for this call to find the number.'].join('\n').slice(0, 4000),
+        assigned_to: null, customer_id: null, job_id: null, job_title: null, invoice_id: null,
+        due_date: new Date().toISOString().slice(0, 10), remind_at: null,
+        priority: isUrgent ? 'high' : 'normal', recurrence: 'none', comments: [],
+        status: 'open', created_by: 'Sona', created_at: new Date().toISOString(), completed_at: null,
+        sona_call_id: callId,
+      });
+      notify({ type: isUrgent ? 'urgent' : 'task', title: isUrgent ? 'Urgent phone request — no contact details' : 'Phone request — no contact details', body: (problem || 'A caller asked for service but left no name or number').slice(0, 140), link: '/tasks' });
+      return res.json({ ok: true, task: true, taskId: task.id, noContact: true });
     }
     if (!customer) {
       customer = await create('customers', uuid(), {
