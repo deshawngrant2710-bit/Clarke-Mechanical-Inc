@@ -1,4 +1,4 @@
-// Clarke Mechanical Bot — housekeeping (runs with every 2-hour sweep).
+// Clarke Mechanical Bot — housekeeping (runs with every sweep — nightly).
 //
 // Removes the empty "Phone caller" customer records the AI phone line (Sona) used to
 // create when a caller gave no name and no contact details. A record is removed ONLY

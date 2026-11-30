@@ -34,7 +34,7 @@ const PRIVATE = new Set(['customers', 'users', 'jobs', 'invoices', 'payments', '
   'device_tokens', 'payroll_payments', 'notifications', 'helcim_sessions', 'reviews', 'gmail_connection',
   'gmail_oauth', 'payment_requests', 'password_resets', 'pay_tokens', 'referrals', 'job_parts', 'email_log',
   'audit_log', 'point_events', 'security_events', 'diagnostic_reports', 'diagnostic_ui_reports', 'vendors',
-  'subscriptions', 'diagnostics_scratch', 'cleanup_trash']);
+  'subscriptions', 'diagnostics_scratch', 'cleanup_trash', 'system_state']);
 const botCanSee = (collection, r) => !PRIVATE.has(collection) || isBotRecord(r);
 const runAsBot = (fn) => als.run({ diagnostic: true }, fn);
 

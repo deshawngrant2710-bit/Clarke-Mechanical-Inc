@@ -29,7 +29,7 @@ async function rawStatus(path, headers = {}) {
 
 async function scan({ since, previous } = {}) {
   const out = [];
-  const sinceIso = since || new Date(Date.now() - 2 * 3600 * 1000).toISOString();
+  const sinceIso = since || new Date(Date.now() - 24 * 3600 * 1000).toISOString();   // the check is nightly → look back a day
 
   // ---- 1. Doors locked without a login -------------------------------------
   const locked = ['/api/customers', '/api/jobs', '/api/billing/invoices', '/api/settings', '/api/employees',
@@ -64,7 +64,7 @@ async function scan({ since, previous } = {}) {
   const fails = of('login_failed');
   const maxPerIp = Math.max(0, ...Object.values(fails.reduce((m, e) => { m[e.ip] = (m[e.ip] || 0) + 1; return m; }, {})));
   out.push(row('Failed sign-ins (password guessing)',
-    fails.length >= 25 || maxPerIp >= 15 ? 'fail' : fails.length >= 8 ? 'warn' : 'pass',
+    fails.length >= 60 || maxPerIp >= 20 ? 'fail' : fails.length >= 20 ? 'warn' : 'pass',   // per day
     fails.length ? `${fails.length} failed sign-in(s) — IPs: ${top(fails, 'ip')} · accounts: ${top(fails, 'email')}` : 'no failed sign-ins'));
 
   const locks = of('login_locked');
@@ -76,8 +76,8 @@ async function scan({ since, previous } = {}) {
     tf.length ? `${tf.length} wrong code(s) — IPs: ${top(tf, 'ip')}` : 'none'));
 
   const probes = of('probe');
-  out.push(row('Hacker probes (/.env, wp-admin, SQL injection…)', probes.length >= 100 ? 'fail' : probes.length ? 'warn' : 'pass',
-    probes.length ? `${probes.length} probe(s) blocked — IPs: ${top(probes, 'ip')} · e.g. ${top(probes, 'path', 2)}` : 'no probes'));
+  out.push(row('Hacker probes (/.env, wp-admin, SQL injection…)', probes.length >= 500 ? 'fail' : probes.length >= 50 ? 'warn' : 'pass',   // a few a day is normal internet noise
+    probes.length ? `${probes.length} probe(s) blocked since the last check — IPs: ${top(probes, 'ip')} · e.g. ${top(probes, 'path', 2)}` : 'no probes'));
 
   const bursts = of('auth_burst');
   out.push(row('Request bursts against protected areas', bursts.length ? 'warn' : 'pass',
@@ -105,7 +105,7 @@ async function scan({ since, previous } = {}) {
   // ---- 6. Hygiene ------------------------------------------------------------
   const sec = process.env.JWT_SECRET || '';
   out.push(row('Login signing secret strength', sec.length >= 32 ? 'pass' : 'warn', sec.length >= 32 ? 'strong' : `only ${sec.length} characters — use 32+ random characters`));
-  out.push(row('Bot / scheduler keys set', process.env.CRON_KEY ? 'pass' : 'warn', process.env.CRON_KEY ? `CRON_KEY set${process.env.BOT_KEY ? ', BOT_KEY set' : ''}` : 'CRON_KEY missing — 2-hour checks cannot be triggered'));
+  out.push(row('Bot / scheduler keys set', process.env.CRON_KEY ? 'pass' : 'warn', process.env.CRON_KEY ? `CRON_KEY set${process.env.BOT_KEY ? ', BOT_KEY set' : ''}` : 'CRON_KEY missing — the nightly check cannot be triggered'));
   try {
     const r = await fetch(SITE, { method: 'GET', redirect: 'manual' });
     const h = (k) => r.headers.get(k);

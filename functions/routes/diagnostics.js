@@ -8,7 +8,7 @@ const { runAndStore, latestReport, history, buildLog, logFilename } = require('.
 const router = express.Router();
 
 // ---------------------------------------------------------------------------
-// Browser-check endpoints (used by the GitHub Actions job every 2 hours).
+// Browser-check endpoints (used by the nightly GitHub Actions job, 11 PM Eastern).
 // Guarded by a shared secret in the x-bot-key header — NOT a user login. Invisible
 // (404) until BOT_KEY (or CRON_KEY) is set on the server.
 // ---------------------------------------------------------------------------
@@ -23,7 +23,7 @@ function botKeyGuard(req, res, next) {
   next();
 }
 const W = () => require('../lib/botWorld');
-const UI_MAX_REPORTS = 168;   // 2 weeks, matching the sweep logs
+const UI_MAX_REPORTS = 120;   // about 4 months of nightly runs
 const clip = (v, n) => String(v ?? '').slice(0, n);
 
 // POST /api/diagnostics/ui/begin — build the bot's test world and hand out short-lived
@@ -33,23 +33,32 @@ router.post('/ui/begin', botKeyGuard, async (req, res) => {
   try {
     const w = W();
     if (w.worldBusy()) return res.status(409).json({ error: 'The test world is in use — try again shortly', code: 'BUSY' });
-    w.holdWorld(20 * 60 * 1000);
+    // The nightly run opens the maintenance window (everyone sees the maintenance
+    // screen until the check is finished). Manual test runs don't.
+    let maintenanceOn = false;
+    if (req.body?.nightly === true) {
+      const m = await require('../lib/maintenance').start({ reason: 'Nightly check' });
+      if (m.ranRecently) return res.status(409).json({ error: 'Tonight\'s check already ran', code: 'ALREADY_RAN' });
+      maintenanceOn = true;
+    }
+    w.holdWorld(50 * 60 * 1000);
     await w.setupWorld({ seedDocs: true });
     const sessions = {};
     for (const role of w.ROLES) {
       sessions[role] = {
-        token: w.tokenFor(role, '30m'),
+        token: w.tokenFor(role, '60m'),
         user: { id: w.BOT[role], role, name: `Clarke Bot (${role})`, email: null, ...(role === 'customer' ? { customer_id: w.BOT_CUSTOMER } : {}) },
       };
     }
     res.json({
-      ok: true, sessions,
+      ok: true, sessions, maintenance: maintenanceOn,
       ids: { customer: w.BOT_CUSTOMER, invoiceSent: w.ID('inv-sent'), invoicePaid: w.ID('inv-paid'), invoiceDraft: w.ID('inv-draft'), quote: w.ID('quote'), jobToday: w.ID('job-today'), jobDone: w.ID('job-done') },
       site: (process.env.APP_URL || 'https://clarkemechanicalinc.org').replace(/\/+$/, ''),
     });
   } catch (e) {
     try { await W().teardownWorld(); } catch { /* ignore */ }
     W().releaseWorld();
+    try { await require('../lib/maintenance').end({ by: 'begin failed' }); } catch { /* ignore */ }
     console.error('[diagnostics] ui/begin failed:', e.message);
     res.status(500).json({ error: 'Could not set up the test world', detail: e.message });
   }
@@ -167,6 +176,39 @@ router.get('/logs', async (req, res) => {
     res.set('Content-Disposition', `attachment; filename="clarke-health-logs-${stamp}${want ? `-${want}` : ''}.txt"`);
     res.send(head + bodies.join('\n\n' + '#'.repeat(70) + '\n\n'));
   } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+// ---- Nightly maintenance window (admin) --------------------------------------
+// GET /api/diagnostics/maintenance — current state + which staff may keep working.
+router.get('/maintenance', async (req, res) => {
+  try {
+    const M = require('../lib/maintenance');
+    const s = await M.read(true);
+    const allow = new Set(s.allow_user_ids || []);
+    const staff = (await list('users'))
+      .filter(u => ['technician', 'office', 'leads'].includes(u.role))
+      .map(u => ({ id: u.id, name: u.name || u.email || 'Staff', role: u.role, allowed: allow.has(u.id) }))
+      .sort((a, b) => (a.role === b.role ? a.name.localeCompare(b.name) : a.role === 'technician' ? -1 : b.role === 'technician' ? 1 : a.role.localeCompare(b.role)));
+    res.json({
+      active: M.isActive(s), started_at: s.started_at || null, ended_at: s.ended_at || null,
+      expected_minutes: s.expected_minutes || M.DEFAULT_MIN, last_duration_min: s.last_duration_min || null,
+      schedule: 'Every night at 11:00 PM Eastern', staff,
+    });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+// PUT /api/diagnostics/maintenance/allow { user_ids: [] } — staff who may keep working during maintenance.
+router.put('/maintenance/allow', async (req, res) => {
+  try {
+    const s = await require('../lib/maintenance').setAllowed(req.body?.user_ids);
+    res.json({ ok: true, allow_user_ids: s.allow_user_ids || [] });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+// POST /api/diagnostics/maintenance/end — an admin ends the maintenance screen now.
+router.post('/maintenance/end', async (req, res) => {
+  try { await require('../lib/maintenance').end({ by: req.user.name || 'Admin' }); res.json({ ok: true }); }
+  catch (e) { res.status(500).json({ error: e.message }); }
 });
 
 // GET /api/diagnostics/trash — what the bot's housekeeping removed in the last 30 days.

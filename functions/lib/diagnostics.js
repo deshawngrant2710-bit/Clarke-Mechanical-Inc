@@ -247,7 +247,7 @@ async function integrityChecks() {
 }
 
 // --- browser (screens & buttons) results ------------------------------------
-// The real-browser checks run on GitHub Actions every 2 hours and post their
+// The real-browser checks run on GitHub Actions every night (11 PM Eastern) and post their
 // results to /api/diagnostics/ui/report. Each sweep folds the latest in.
 // The newest browser report at (or before) a given time.
 async function uiReportAt(iso) {
@@ -265,7 +265,7 @@ async function browserChecks() {
   const ageH = (Date.now() - new Date(latest.at).getTime()) / 3600000;
   const out = [];
   const s = latest.summary || {};
-  if (ageH > 3) out.push(row(G, 'Browser checks are running on time', 'warn', `last browser run was ${ageH.toFixed(1)}h ago — check GitHub Actions`));
+  if (ageH > 26) out.push(row(G, 'Browser checks are running on time', 'warn', `last browser run was ${ageH > 48 ? Math.round(ageH / 24) + ' days' : ageH.toFixed(0) + ' hours'} ago — check GitHub Actions`));
   out.push(row(G, 'Phone + desktop screen checks', s.failures ? 'fail' : s.warnings ? 'warn' : 'pass',
     `${s.pages || 0} screens × ${s.viewports || 0} sizes · ${s.buttons || 0} buttons checked · ${s.failures || 0} problem(s), ${s.warnings || 0} warning(s)`));
   for (const it of (latest.items || []).filter(i => i.status === 'fail').slice(0, 20)) out.push(row(G, `${it.portal} · ${it.page} · ${it.viewport}`, 'fail', `${it.check}: ${it.detail}`));
@@ -344,7 +344,7 @@ async function runSweep({ trigger = 'manual' } = {}) {
   } finally { running = false; }
 }
 
-const MAX_REPORTS = 168;   // 2 weeks of 2-hour runs — every one downloadable as a log
+const MAX_REPORTS = 120;   // about 4 months of nightly runs (plus manual ones) — every one downloadable as a log
 async function saveReport(report) {
   try {
     await create('diagnostic_reports', report.id, report);
@@ -393,7 +393,7 @@ async function buildLog(report) {
   line('='.repeat(60));
   line(`Run:        ${fmtTime(report.at)}`);
   line(`Result:     ${result}`);
-  line(`Trigger:    ${report.trigger === 'scheduled' ? 'Automatic 2-hour run' : report.trigger === 'manual' ? 'Manual run (Run sweep now)' : report.trigger || '—'}`);
+  line(`Trigger:    ${report.trigger === 'scheduled' ? 'Nightly check (11 PM Eastern)' : report.trigger === 'manual' ? 'Manual run (Run sweep now)' : report.trigger || '—'}`);
   line(`Duration:   ${((report.durationMs || 0) / 1000).toFixed(1)}s`);
   line(`Summary:    ${s.passed || 0} passed · ${s.failed || 0} failed · ${s.warned || 0} warnings · ${s.skipped || 0} skipped · ${s.total || 0} total`);
   line(`Report ID:  ${report.id}`);
@@ -458,10 +458,12 @@ async function buildLog(report) {
 
 // --- scheduled run + alert-on-failure --------------------------------------
 
-const SWEEP_INTERVAL_MS = 2 * 60 * 60 * 1000;       // every 2 hours
-// GitHub Actions forces a sweep every 2 hours. The server's own timer is only a backup:
-// it runs a sweep when none has happened for 2h15m (e.g. GitHub isn't set up yet).
-const GATE_MS = SWEEP_INTERVAL_MS + 15 * 60 * 1000;
+const SWEEP_INTERVAL_MS = 24 * 60 * 60 * 1000;      // once a night, 11 PM Eastern
+// GitHub Actions runs the nightly check. The server's own timer is only a backup for a
+// night GitHub missed: between 1 and 5 AM Eastern, if nothing has run for 20 hours.
+const GATE_MS = 20 * 60 * 60 * 1000;
+const nyHour = (d = new Date()) => Number(new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', hour: 'numeric', hour12: false }).format(d)) % 24;
+const inBackupWindow = () => { const h = nyHour(); return h >= 1 && h < 5; };
 
 // Email + notify the admins when a scheduled sweep finds a failure.
 async function alertFailure(report) {
@@ -485,7 +487,7 @@ async function alertFailure(report) {
       const html = `
         <div style="font-family:system-ui,Arial,sans-serif;max-width:620px;margin:0 auto">
           <h2 style="color:#b91c1c;margin:0 0 4px">⚠︎ ${title}</h2>
-          <p style="color:#475569;margin:0 0 16px">The 2-hour health check at ${new Date(report.at).toLocaleString('en-US', { timeZone: 'America/New_York' })} found problems. Passed ${report.summary.passed}/${report.summary.total}; ${report.summary.failed} failed, ${report.summary.warned} warning(s). You'll get this alert after every 2-hour check until it's fixed.</p>
+          <p style="color:#475569;margin:0 0 16px">The nightly health check at ${new Date(report.at).toLocaleString('en-US', { timeZone: 'America/New_York' })} found problems. Passed ${report.summary.passed}/${report.summary.total}; ${report.summary.failed} failed, ${report.summary.warned} warning(s). You'll get this alert after each nightly check until it's fixed.</p>
           <table style="border-collapse:collapse;width:100%;font-size:14px"><thead><tr style="background:#f8fafc"><th style="text-align:left;padding:6px 10px">Area</th><th style="text-align:left;padding:6px 10px">Check</th><th style="text-align:left;padding:6px 10px">Detail</th></tr></thead><tbody>${rows}</tbody></table>
           <p style="color:#64748b;margin:16px 0 0;font-size:13px">The full log is attached. Open the app → Clarke Mechanical Bot to run a fresh sweep, see everything, or download any earlier log.</p>
         </div>`;
@@ -500,11 +502,14 @@ async function alertFailure(report) {
   } catch (e) { console.error('[diagnostics] alert email failed:', e.message); }
 }
 
-// Run a scheduled sweep, but only if one hasn't run in the last ~2 hours (unless
-// forced). Alerts admins on EVERY failing run. Safe to call often — it self-gates.
-async function runScheduledSweep({ force = false } = {}) {
+// Run the scheduled sweep. The nightly job forces it; the server's backup timer calls
+// it without force, in which case it only runs in the small-hours backup window and
+// only if nothing has run for 20 hours. Alerts admins on every failing run. When it is
+// the nightly run, it closes the maintenance window as its very last step.
+async function runScheduledSweep({ force = false, nightly = false } = {}) {
   try {
     if (!force) {
+      if (!inBackupWindow()) return { skipped: 'not the nightly window' };
       const recent = (await list('diagnostic_reports'))
         .filter(r => r.trigger === 'scheduled')
         .sort((a, b) => (b.at || '').localeCompare(a.at || ''))[0];
@@ -518,6 +523,8 @@ async function runScheduledSweep({ force = false } = {}) {
   } catch (e) {
     console.error('[diagnostics] scheduled sweep failed:', e.message);
     return { error: e.message };
+  } finally {
+    if (nightly) { try { await require('./maintenance').end(); } catch (e) { console.error('[maintenance] could not close the window:', e.message); } }
   }
 }
 

@@ -8,6 +8,7 @@ import Sidebar from './components/Sidebar';
 import BottomNav from './components/BottomNav';
 import NotificationBell from './components/NotificationBell';
 import OfflineBanner from './components/OfflineBanner';
+import MaintenanceGate from './components/MaintenanceGate';
 import ErrorBoundary from './components/ErrorBoundary';
 import BackBar from './components/BackBar';
 import Logo from './components/Logo';
@@ -209,6 +210,7 @@ export default function App() {
   return (
     <AuthProvider>
       <OfflineProvider>
+      <MaintenanceGate>
       <BrowserRouter>
         <Toaster
           position="top-right"
@@ -283,6 +285,7 @@ export default function App() {
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
       </BrowserRouter>
+      </MaintenanceGate>
       </OfflineProvider>
     </AuthProvider>
   );

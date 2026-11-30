@@ -1,6 +1,8 @@
 // Clarke Mechanical Bot — real-browser screen & button checks.
 //
-// Runs on GitHub Actions every 2 hours (see .github/workflows/health-check.yml).
+// Runs on GitHub Actions every night at 11 PM Eastern (see .github/workflows/health-check.yml).
+// The nightly run puts the app into maintenance mode while it works: everyone sees the
+// "Under maintenance" screen until the server's final sweep closes the window.
 // 1. Asks the server for the bot's private test world + short-lived bot logins
 //    (POST /api/diagnostics/ui/begin, guarded by BOT_KEY).
 // 2. Opens the LIVE website in a real Chrome as each role — customer, technician,
@@ -10,12 +12,14 @@
 //      • server errors and unexpected sign-outs
 //      • pages that scroll sideways on a phone (layout broken)
 //      • buttons cut off at the screen edge, covered by something, or too tiny
-//      • buttons that do nothing when tapped (rotates through pages each run)
+//      • buttons that do nothing when tapped (every page, every night)
+//      • the bot's own test customer / job / invoice / estimate really show on the
+//        screens that should list them
 //      • every non-home page has a working Back button
 //      • key flows: invoice → View → Download PDF visible, Pay button only on a
 //        payable invoice, estimate Accept/Decline, Request Service form, tech job.
 // 3. Posts the results (POST /api/diagnostics/ui/report) and deletes the test world
-//    (POST /api/diagnostics/ui/end). The server's 2-hour sweep folds the results
+//    (POST /api/diagnostics/ui/end). The server's nightly sweep folds the results
 //    into the report and alerts you if anything failed.
 //
 // The bot logins can only see the bot's own test data — never a real customer —
@@ -25,8 +29,11 @@ import { chromium } from 'playwright';
 const API = (process.env.API_URL || 'https://clarke-mechanical-inc.onrender.com/api').replace(/\/+$/, '');
 const BOT_KEY = process.env.BOT_KEY || '';
 const RUN_URL = process.env.RUN_URL || '';
-const ALL_SIZES = process.env.UI_ALL_SIZES === '1';
-const PACE = Number(process.env.UI_PACE_MS || 350);            // "go through it slowly"
+const ALL_SIZES = process.env.UI_ALL_SIZES !== '0';             // all 5 screen sizes every night
+const NIGHTLY = process.env.NIGHTLY === '1';                    // the 11 PM run → opens the maintenance window
+const PACE = Number(process.env.UI_PACE_MS || 1200);            // go through it slowly — a real pause on every screen
+const TAPS_PER_PAGE = Number(process.env.UI_TAPS || 8);
+const DEADLINE_MS = Number(process.env.UI_DEADLINE_MIN || 38) * 60000;   // never let maintenance overrun
 const SLOW_PAGE_MS = 8000;
 const sleep = (ms) => new Promise(r => setTimeout(r, ms));
 const t0 = Date.now();
@@ -36,7 +43,7 @@ if (!BOT_KEY) { console.error('BOT_KEY is not set'); process.exit(1); }
 async function api(path, body) {
   const r = await fetch(API + path, { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-bot-key': BOT_KEY }, body: JSON.stringify(body || {}) });
   let j = null; try { j = await r.json(); } catch { /* no body */ }
-  if (!r.ok) throw new Error(`${path} → HTTP ${r.status} ${j?.error || ''}`);
+  if (!r.ok) { const e = new Error(`${path} → HTTP ${r.status} ${j?.error || ''}`); e.code = j?.code || null; throw e; }
   return j;
 }
 
@@ -54,26 +61,26 @@ function add(status, portal, viewport, page, check, detail = '') {
 function routesFor(ids) {
   return {
     customer: [
-      ['/portal', 'Portal home'], ['/billing', 'Billing'], ['/appointments', 'Appointments'],
+      ['/portal', 'Portal home'], ['/billing', 'Billing', /BOT-SENT/], ['/appointments', 'Appointments', /Bot Test Job/],
       ['/my-proposals', 'Proposals'], ['/my-contracts', 'Contracts'], ['/account', 'My Account'],
       ['/more', 'More'], ['/refer', 'Refer & Earn'], ['/addresses', 'Service Addresses'],
       ['/notifications', 'Notifications'], ['/security', 'Security'], ['/about', 'About'],
     ],
     technician: [
-      ['/field', 'Field Mode'], ['/', 'Dashboard'], ['/jobs', 'Jobs'], [`/jobs/${ids.jobToday}`, 'Job detail'],
+      ['/field', 'Field Mode', /Bot Test Job \(today\)/], ['/', 'Dashboard'], ['/jobs', 'Jobs', /Bot Test Job/], [`/jobs/${ids.jobToday}`, 'Job detail', /Bot Test Job \(today\)/],
       ['/schedule', 'Schedule'], ['/route', 'Route'], ['/inspections', 'Inspections'],
       ['/installations', 'Installations'], ['/time-clock', 'Time Clock'], ['/sync', 'Sync'], ['/account', 'My Account'],
     ],
     leads: [
-      ['/points', 'Points'], ['/pipeline', 'Pipeline'], ['/customers', 'Customers'], ['/account', 'My Account'],
+      ['/points', 'Points'], ['/pipeline', 'Pipeline'], ['/customers', 'Customers', /Clarke Bot Test Customer/], ['/account', 'My Account'],
     ],
     office: [
-      ['/', 'Dashboard'], ['/tasks', 'To-Do'], ['/customers', 'Customers'], [`/customers/${ids.customer}`, 'Customer detail'],
-      ['/pipeline', 'Pipeline'], ['/support', 'Support'], ['/messages', 'Messages & Calls'], ['/jobs', 'Jobs'],
-      [`/jobs/${ids.jobDone}`, 'Job detail'], ['/dispatch', 'Dispatch'], ['/schedule', 'Schedule'], ['/route', 'Route'],
+      ['/', 'Dashboard'], ['/tasks', 'To-Do'], ['/customers', 'Customers', /Clarke Bot Test Customer/], [`/customers/${ids.customer}`, 'Customer detail', /Clarke Bot Test Customer/],
+      ['/pipeline', 'Pipeline'], ['/support', 'Support'], ['/messages', 'Messages & Calls'], ['/jobs', 'Jobs', /Bot Test Job/],
+      [`/jobs/${ids.jobDone}`, 'Job detail', /Bot Test Job \(completed\)/], ['/dispatch', 'Dispatch'], ['/schedule', 'Schedule'], ['/route', 'Route'],
       ['/inspections', 'Inspections'], ['/installations', 'Installations'], ['/time-clock', 'Time Clock'],
-      ['/invoices', 'Invoices'], [`/invoices/${ids.invoiceSent}`, 'Invoice detail'], ['/payments', 'Payments'],
-      ['/receipts', 'Receipts'], ['/email-log', 'Email Log'], ['/quotes', 'Quotes'], ['/proposals', 'Proposals'],
+      ['/invoices', 'Invoices', /BOT-SENT/], [`/invoices/${ids.invoiceSent}`, 'Invoice detail', /BOT-SENT/], ['/payments', 'Payments'],
+      ['/receipts', 'Receipts'], ['/email-log', 'Email Log'], ['/quotes', 'Quotes', /BOT-EST/], ['/proposals', 'Proposals'],
       ['/boiler-contracts', 'Boiler Contracts'], ['/price-book', 'Price Book'], ['/service-pricing', 'Service Pricing'],
       ['/vendor-bills', 'Vendor Bills'], ['/banking', 'Banking'], ['/reports', 'Financial Reports'],
       ['/inventory', 'Inventory'], ['/purchasing', 'Purchasing'], ['/account', 'My Account'],
@@ -167,7 +174,7 @@ function probeLayout() {
 }
 
 // ---- one session (role × viewport) ---------------------------------------------
-async function runSession(browser, site, role, vp, sess, routes, clickSlot) {
+async function runSession(browser, site, role, vp, sess, routes) {
   const ctx = await browser.newContext({
     viewport: { width: vp.w, height: vp.h }, isMobile: !!vp.mobile, hasTouch: !!vp.mobile,
     userAgent: vp.mobile ? 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1 ClarkeHealthBot' : undefined,
@@ -210,10 +217,17 @@ async function runSession(browser, site, role, vp, sess, routes, clickSlot) {
   }
 
   for (let i = 0; i < routes.length; i++) {
-    const [path, label] = routes[i];
+    const [path, label, expect] = routes[i];
     pagesSeen.add(`${role}${path}`);
     const { ms, navErr } = await open(path);
     if (navErr) { add('fail', portal, V, label, 'Page would not load', navErr); continue; }
+    // Read the whole screen top to bottom, slowly, so anything below the fold renders
+    // (and can crash) before it is judged.
+    await page.evaluate(async () => {
+      const h = document.documentElement.scrollHeight, step = Math.max(200, window.innerHeight * 0.8);
+      for (let y = 0; y < h && y < 12000; y += step) { window.scrollTo(0, y); await new Promise(r => setTimeout(r, 180)); }
+      window.scrollTo(0, 0); await new Promise(r => setTimeout(r, 150));
+    }).catch(() => {});
     const finalPath = new URL(page.url()).pathname;
     let L;
     try { L = await page.evaluate(probeLayout); } catch (e) { add('fail', portal, V, label, 'Page could not be inspected', e.message); continue; }
@@ -236,6 +250,11 @@ async function runSession(browser, site, role, vp, sess, routes, clickSlot) {
     if (cur.consoleErr.length) Wn('Console errors', cur.consoleErr.slice(0, 2).join(' | '));
     if (ms > SLOW_PAGE_MS) Wn('Slow to load', `${(ms / 1000).toFixed(1)}s`);
     if (path !== HOME[role] && !L.hasBack) F('No Back button', 'every page except home should have one');
+    // Is the right thing actually ON the screen? (The bot knows what it put there.)
+    if (expect && !L.snag) {
+      const shown = await page.evaluate((src) => new RegExp(src, 'i').test(document.body.innerText || ''), expect.source).catch(() => true);
+      if (!shown) Wn('Expected test data is not showing', `this screen should list "${expect.source.replace(/\\/g, '')}"`);
+    }
     if (!bad) add('pass', portal, V, label, 'Screen OK', `${L.buttons} buttons`);
 
     // Back button actually goes back (phone only — one check per page is enough).
@@ -250,9 +269,8 @@ async function runSession(browser, site, role, vp, sess, routes, clickSlot) {
       } catch (e) { F('Back button can\'t be tapped', e.message.split('\n')[0]); }
     }
 
-    // Dead-button sweep on the rotating phone size — a third of the pages each run,
-    // so every page's buttons get tapped every 6 hours.
-    if (vp.taps && i % 3 === clickSlot) await tapSweep(page, open, path, portal, V, label);
+    // Dead-button sweep: on the phone size, tap the safe buttons on EVERY page, every night.
+    if (vp.primary) await tapSweep(page, open, path, portal, V, label);
   }
   await ctx.close();
 }
@@ -260,7 +278,7 @@ async function runSession(browser, site, role, vp, sess, routes, clickSlot) {
 // Tap the safe buttons on a page; flag any that do nothing or can't be tapped.
 async function tapSweep(page, open, path, portal, V, label) {
   await open(path);
-  const names = await page.evaluate((dangerSrc) => {
+  const names = await page.evaluate(([dangerSrc, max]) => {
     const danger = new RegExp(dangerSrc, 'i');
     const out = [];
     for (const el of document.querySelectorAll('main button, main [role="button"], main a[href^="/"]')) {
@@ -269,10 +287,10 @@ async function tapSweep(page, open, path, portal, V, label) {
       const name = (el.innerText || el.getAttribute('aria-label') || '').trim().replace(/\s+/g, ' ');
       if (!name || name.length > 40 || danger.test(name) || /^back$|^go back$/i.test(name)) continue;
       if (!out.includes(name)) out.push(name);
-      if (out.length >= 6) break;
+      if (out.length >= max) break;
     }
     return out;
-  }, DANGER.source).catch(() => []);
+  }, [DANGER.source, TAPS_PER_PAGE]).catch(() => []);
   for (const name of names) {
     const main = page.locator('main');
     const loc = main.getByRole('button', { name, exact: true }).or(main.getByRole('link', { name, exact: true })).first();
@@ -414,41 +432,84 @@ async function keyFlows(browser, site, vp, sessions, ids) {
   await ctx.close();
 }
 
+// ---- the maintenance screen itself ---------------------------------------------
+// While the nightly check runs, a normal visitor must see "System under maintenance"
+// and the bot (which is allowed through) must not.
+async function maintenanceChecks(browser, site, sessions) {
+  const P = 'Maintenance screen';
+  const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, serviceWorkers: 'block' });
+  try {
+    const visitor = await ctx.newPage();
+    await visitor.goto(site + '/login', { waitUntil: 'domcontentloaded', timeout: 30000 });
+    try { await visitor.getByText(/System under maintenance/i).first().waitFor({ timeout: 30000 }); add('pass', P, 'phone 390', 'Login page', 'Visitors see the maintenance screen', 'shown'); }
+    catch { add('fail', P, 'phone 390', 'Login page', 'Visitors see the maintenance screen', 'maintenance is on, but the screen did not appear'); }
+    const txt = await visitor.locator('body').innerText().catch(() => '');
+    add(/expected back around/i.test(txt) ? 'pass' : 'warn', P, 'phone 390', 'Login page', 'Screen says when the system will be back', /expected back around/i.test(txt) ? 'shown' : 'no expected time on the screen');
+    await visitor.close();
+    const bot = await ctx.newPage();
+    await bot.addInitScript(([t, u]) => { localStorage.setItem('token', t); localStorage.setItem('user', u); }, [sessions.technician.token, JSON.stringify(sessions.technician.user)]);
+    await bot.goto(site + '/field', { waitUntil: 'domcontentloaded', timeout: 30000 }); await bot.waitForLoadState('networkidle', { timeout: 12000 }).catch(() => {});
+    await sleep(2500);
+    const blocked = await bot.getByText(/System under maintenance/i).count();
+    add(blocked ? 'fail' : 'pass', P, 'phone 390', 'Field Mode', 'Someone allowed through can keep working', blocked ? 'an allowed login was still shown the maintenance screen' : 'app is usable for an allowed login');
+    await bot.close();
+  } finally { await ctx.close(); }
+}
+
 // ---- main --------------------------------------------------------------------
+const ghOut = async (k, v) => { if (process.env.GITHUB_OUTPUT) { const fs = await import('node:fs'); fs.appendFileSync(process.env.GITHUB_OUTPUT, `${k}=${v}\n`); } };
 let begun = false;
 try {
-  const w = await api('/diagnostics/ui/begin');
+  let w;
+  try { w = await api('/diagnostics/ui/begin', { nightly: NIGHTLY }); }
+  catch (e) {
+    if (e.code === 'ALREADY_RAN') { console.log("Tonight's check already ran — nothing to do."); await ghOut('ran', 'false'); process.exit(0); }
+    throw e;
+  }
   begun = true;
+  await ghOut('ran', 'true');
   const site = (process.env.SITE_URL || w.site).replace(/\/+$/, '');
   const routes = routesFor(w.ids);
-  const slot = Math.floor(Date.now() / (2 * 3600 * 1000));
-  const extra = [320, 375, 430][slot % 3];
+  const extra = [320, 375, 430][Math.floor(Date.now() / 86400000) % 3];
   const VIEWPORTS = ALL_SIZES
-    ? [{ name: 'phone 390', w: 390, h: 844, mobile: true, primary: true }, { name: 'phone 320', w: 320, h: 640, mobile: true, taps: true }, { name: 'phone 375', w: 375, h: 740, mobile: true }, { name: 'phone 430', w: 430, h: 932, mobile: true }, { name: 'desktop', w: 1280, h: 800 }]
-    : [{ name: 'phone 390', w: 390, h: 844, mobile: true, primary: true }, { name: `phone ${extra}`, w: extra, h: extra === 320 ? 640 : 760, mobile: true, taps: true }, { name: 'desktop', w: 1280, h: 800 }];
-  console.log(`Checking ${site} as 5 roles at ${VIEWPORTS.map(v => v.name).join(', ')}`);
+    ? [{ name: 'phone 390', w: 390, h: 844, mobile: true, primary: true }, { name: 'phone 320', w: 320, h: 640, mobile: true }, { name: 'phone 375', w: 375, h: 740, mobile: true }, { name: 'phone 430', w: 430, h: 932, mobile: true }, { name: 'desktop', w: 1280, h: 800 }]
+    : [{ name: 'phone 390', w: 390, h: 844, mobile: true, primary: true }, { name: `phone ${extra}`, w: extra, h: extra === 320 ? 640 : 760, mobile: true }, { name: 'desktop', w: 1280, h: 800 }];
+  console.log(`Checking ${site} as 5 roles at ${VIEWPORTS.map(v => v.name).join(', ')}${w.maintenance ? ' — maintenance screen is ON for everyone else' : ''}`);
 
   const browser = await chromium.launch();
+  if (w.maintenance) {
+    try { await maintenanceChecks(browser, site, w.sessions); }
+    catch (e) { add('fail', 'Maintenance screen', 'phone 390', '(check)', 'Maintenance screen check failed', e.message); }
+  }
   // A small pool of browser tabs works through (role × screen size) sessions; inside a
-  // session the pages go one by one, with a pause after each.
+  // session the pages go one by one, slowly, with a pause on each. The phone size that
+  // also taps every button goes first, so it always gets its full time.
   const jobs = [];
   for (const vp of VIEWPORTS) {
-    for (const role of ['office', 'customer', 'technician', 'admin', 'leads']) jobs.push(async () => {
-      try { await runSession(browser, site, role, vp, w.sessions[role], routes[role], slot % 3); }
+    for (const role of ['office', 'customer', 'technician', 'admin', 'leads']) jobs.push({ name: `${PORTAL_NAME[role]} · ${vp.name}`, run: async () => {
+      try { await runSession(browser, site, role, vp, w.sessions[role], routes[role]); }
       catch (e) { add('fail', PORTAL_NAME[role], vp.name, '(session)', 'Browser session failed', e.message); }
-    });
-    jobs.push(async () => {
+    } });
+    jobs.push({ name: `Key flows · ${vp.name}`, run: async () => {
       try { await keyFlows(browser, site, vp, w.sessions, w.ids); }
       catch (e) { add('fail', 'Customer portal', vp.name, '(flows)', 'Key flows failed', e.message); }
-    });
+    } });
   }
   const POOL = Number(process.env.UI_TABS || 4);
-  await Promise.all(Array.from({ length: POOL }, async () => { while (jobs.length) await jobs.shift()(); }));
+  const skipped = [];
+  await Promise.all(Array.from({ length: POOL }, async () => {
+    while (jobs.length) {
+      const job = jobs.shift();
+      if (Date.now() - t0 > DEADLINE_MS) { skipped.push(job.name); continue; }   // keep the maintenance window short
+      await job.run();
+    }
+  }));
   await browser.close();
+  if (skipped.length) add('warn', 'Nightly check', '-', '(time limit)', 'Ran out of time before finishing', `${skipped.length} part(s) not checked tonight: ${skipped.slice(0, 6).join('; ')}`);
 
   const summary = { pages: pagesSeen.size, viewports: VIEWPORTS.length, buttons: buttonsChecked, durationMs: Date.now() - t0 };
   const fails = items.filter(i => i.status === 'fail'), warns = items.filter(i => i.status === 'warn');
-  console.log(`\n${summary.pages} screens × ${summary.viewports} sizes · ${buttonsChecked} buttons · ${fails.length} problems · ${warns.length} warnings · ${(summary.durationMs / 1000).toFixed(0)}s`);
+  console.log(`\n${summary.pages} screens × ${summary.viewports} sizes · ${buttonsChecked} buttons · ${fails.length} problems · ${warns.length} warnings · ${(summary.durationMs / 60000).toFixed(1)} min`);
   // Send problems first so they survive the server's 500-item cap.
   const ordered = [...fails, ...warns, ...items.filter(i => i.status === 'pass')];
   await api('/diagnostics/ui/report', { summary, items: ordered, run_url: RUN_URL });
@@ -456,7 +517,7 @@ try {
   if (process.env.GITHUB_STEP_SUMMARY) {
     const fs = await import('node:fs');
     const rows = [...fails, ...warns].slice(0, 60).map(i => `| ${i.status === 'fail' ? '❌' : '⚠️'} | ${i.portal} | ${i.viewport} | ${i.page} | ${i.check} | ${i.detail.replace(/\|/g, '/')} |`).join('\n');
-    fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, `## Clarke Mechanical Bot — screens & buttons\n\n${summary.pages} screens × ${summary.viewports} sizes · ${buttonsChecked} buttons · **${fails.length} problems**, ${warns.length} warnings\n\n${rows ? `| | Portal | Size | Screen | Check | Detail |\n|---|---|---|---|---|---|\n${rows}\n` : 'Everything passed.\n'}`);
+    fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, `## Clarke Mechanical Bot — nightly screens & buttons\n\n${summary.pages} screens × ${summary.viewports} sizes · ${buttonsChecked} buttons · ${(summary.durationMs / 60000).toFixed(1)} min · **${fails.length} problems**, ${warns.length} warnings\n\n${rows ? `| | Portal | Size | Screen | Check | Detail |\n|---|---|---|---|---|---|\n${rows}\n` : 'Everything passed.\n'}`);
   }
 } catch (e) {
   console.error('UI health check could not run:', e.message);

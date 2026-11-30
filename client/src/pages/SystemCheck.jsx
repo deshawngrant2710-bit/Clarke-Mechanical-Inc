@@ -5,7 +5,7 @@ import { Card, Btn, Empty, SkeletonPage } from '../components/UI';
 import {
   Bot, Play, CheckCircle2, XCircle, AlertTriangle, MinusCircle,
   RefreshCw, Clock, ShieldCheck, Database, Image as ImageIcon, Plug, ListChecks,
-  Briefcase, ShieldAlert, Smartphone, Sparkles, Download,
+  Briefcase, ShieldAlert, Smartphone, Sparkles, Download, Wrench, MoonStar,
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 
@@ -60,13 +60,35 @@ export default function SystemCheck() {
   const [showAll, setShowAll] = useState(false);
   const [saving, setSaving] = useState(null);
 
-  function loadHistory() { api.get('/diagnostics/history', { params: { limit: 168 } }).then(r => setHist(r.data || [])).catch(() => {}); }
+  function loadHistory() { api.get('/diagnostics/history', { params: { limit: 120 } }).then(r => setHist(r.data || [])).catch(() => {}); }
   useEffect(() => {
     Promise.all([
       api.get('/diagnostics/latest').then(r => setReport(r.data)).catch(() => {}),
-      api.get('/diagnostics/history', { params: { limit: 168 } }).then(r => setHist(r.data || [])).catch(() => {}),
+      api.get('/diagnostics/history', { params: { limit: 120 } }).then(r => setHist(r.data || [])).catch(() => {}),
+      loadMaint(),
     ]).finally(() => setLoading(false));
   }, []);
+
+  // Nightly maintenance window: who may keep working while the maintenance screen is up.
+  const [maint, setMaint] = useState(null);
+  const [savingAllow, setSavingAllow] = useState(null);
+  function loadMaint() { return api.get('/diagnostics/maintenance').then(r => setMaint(r.data)).catch(() => {}); }
+  async function toggleAllow(person) {
+    if (!maint) return;
+    setSavingAllow(person.id);
+    const next = maint.staff.map(p => (p.id === person.id ? { ...p, allowed: !p.allowed } : p));
+    try {
+      await api.put('/diagnostics/maintenance/allow', { user_ids: next.filter(p => p.allowed).map(p => p.id) });
+      setMaint({ ...maint, staff: next });
+      toast.success(person.allowed ? `${person.name} will see the maintenance screen` : `${person.name} can keep working during maintenance`);
+    } catch { toast.error('Could not save that'); }
+    finally { setSavingAllow(null); }
+  }
+  async function endMaintenance() {
+    if (!window.confirm('End the maintenance screen now for everyone? The check keeps running in the background.')) return;
+    try { await api.post('/diagnostics/maintenance/end'); toast.success('Maintenance screen ended'); loadMaint(); }
+    catch { toast.error('Could not end maintenance'); }
+  }
 
   // Download one run's log, or every stored run (optionally only failed / all-good).
   async function downloadLog(id) {
@@ -80,7 +102,7 @@ export default function SystemCheck() {
   async function downloadAll(status) {
     setSaving('all-' + (status || ''));
     try {
-      const res = await api.get('/diagnostics/logs', { params: { days: 14, ...(status ? { status } : {}) }, responseType: 'text', transformResponse: x => x });
+      const res = await api.get('/diagnostics/logs', { params: { days: 31, ...(status ? { status } : {}) }, responseType: 'text', transformResponse: x => x });
       await saveText(res.data, fileFrom(res, 'clarke-health-logs.txt'));
     } catch { toast.error('Could not download the logs'); }
     finally { setSaving(null); }
@@ -116,17 +138,60 @@ export default function SystemCheck() {
 
   return (
     <div className="animate-fade-in max-w-4xl mx-auto pb-8">
-      <PageHeader title="Clarke Mechanical Bot" subtitle="Checks the whole app every 2 hours — screens, buttons, jobs, photos, portals and security" icon={<Bot size={20} />}>
+      <PageHeader title="Clarke Mechanical Bot" subtitle="Checks the whole app every night at 11 PM Eastern — screens, buttons, jobs, photos, portals and security" icon={<Bot size={20} />}>
         <Btn onClick={runSweep} loading={running} disabled={running}>
           {running ? <RefreshCw size={16} className="animate-spin" /> : <Play size={16} />}
           {running ? 'Sweeping…' : 'Run sweep now'}
         </Btn>
       </PageHeader>
 
+      {/* Nightly maintenance window + who may keep working through it */}
+      {maint && (
+        <Card className="p-5 mb-5">
+          <div className="flex flex-wrap items-start gap-3">
+            <span className={`w-11 h-11 rounded-2xl flex items-center justify-center shrink-0 ${maint.active ? 'bg-amber-100 text-amber-700' : 'bg-slate-100 text-slate-500'}`}>{maint.active ? <Wrench size={20} /> : <MoonStar size={20} />}</span>
+            <div className="min-w-0 flex-1">
+              <h2 className="font-bold text-slate-800">Nightly maintenance · every night at 11:00 PM Eastern</h2>
+              <p className="text-sm text-slate-500">
+                {maint.active
+                  ? `Maintenance is running now (started ${when(maint.started_at)}). Everyone else sees the maintenance screen.`
+                  : `While the bot checks the system, everyone sees an "Under maintenance" screen${maint.last_duration_min ? ` — last night it took ${maint.last_duration_min} minutes` : ' for about 15 to 30 minutes'}. Admins can always continue.`}
+              </p>
+            </div>
+            {maint.active && <Btn variant="outline" size="sm" className="whitespace-nowrap" onClick={endMaintenance}>End maintenance now</Btn>}
+          </div>
+
+          <div className="mt-4 pt-4 border-t border-slate-100">
+            <p className="text-sm font-semibold text-slate-700">Who can keep working during maintenance</p>
+            <p className="text-xs text-slate-500 mb-2">Turn on anyone who may be on a late emergency call. It takes effect within about 20 seconds, even while maintenance is already running, and stays on until you turn it off.</p>
+            {maint.staff.length === 0 ? (
+              <p className="text-sm text-slate-400">No technicians or office staff yet.</p>
+            ) : (
+              <div className="divide-y divide-slate-100">
+                {maint.staff.map(p => (
+                  <div key={p.id} className="flex items-center gap-3 min-h-[52px] py-1">
+                    <div className="min-w-0 flex-1">
+                      <p className="text-sm font-medium text-slate-800 truncate">{p.name}</p>
+                      <p className="text-xs text-slate-400 capitalize">{p.role === 'leads' ? 'Leads agent' : p.role}</p>
+                    </div>
+                    <span className={`text-xs font-medium ${p.allowed ? 'text-emerald-600' : 'text-slate-400'}`}>{p.allowed ? 'Can keep working' : 'Sees maintenance screen'}</span>
+                    <button type="button" role="switch" aria-checked={p.allowed} aria-label={`Let ${p.name} keep working during maintenance`} disabled={savingAllow === p.id}
+                      onClick={() => toggleAllow(p)}
+                      className={`relative shrink-0 w-14 h-8 rounded-full transition-colors disabled:opacity-50 ${p.allowed ? 'bg-emerald-500' : 'bg-slate-300'}`}>
+                      <span className={`absolute top-1 left-1 w-6 h-6 rounded-full bg-white shadow transition-transform ${p.allowed ? 'translate-x-6' : ''}`} />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </Card>
+      )}
+
       {!report ? (
         <Card className="p-8">
           <Empty icon={<Bot size={28} />} title="No sweep has run yet"
-            message="Tap “Run sweep now” and the bot will check the database, uploads, every portal, and more — then tell you if anything is wrong. It also runs on its own every 2 hours and alerts you if anything breaks."
+            message="Tap “Run sweep now” and the bot will check the database, uploads, every portal, and more — then tell you if anything is wrong. It also runs on its own every night at 11 PM Eastern and alerts you if anything breaks."
             action={<Btn onClick={runSweep} loading={running}><Play size={16} /> Run the first sweep</Btn>} />
         </Card>
       ) : (
@@ -139,7 +204,7 @@ export default function SystemCheck() {
               <p className={`text-sm ${banner.color} opacity-80`}>{banner.sub}</p>
               <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-600">
                 <span className="inline-flex items-center gap-1"><Clock size={12} /> {when(report.at)}</span>
-                <span>{report.trigger === 'scheduled' ? 'Automatic 2-hour run' : 'Manual run'}</span>
+                <span>{report.trigger === 'scheduled' ? 'Nightly check' : 'Manual run'}</span>
                 <span>{(report.durationMs / 1000).toFixed(1)}s</span>
               </div>
             </div>
@@ -197,7 +262,7 @@ export default function SystemCheck() {
           {hist.length > 0 && (
             <div className="mt-8">
               <div className="flex flex-wrap items-center justify-between gap-2 mb-2 px-1">
-                <h3 className="text-sm font-bold text-slate-700">Recent sweeps <span className="font-normal text-slate-400">· last 2 weeks</span></h3>
+                <h3 className="text-sm font-bold text-slate-700">Recent sweeps <span className="font-normal text-slate-400">· last 4 months</span></h3>
                 <div className="flex flex-wrap gap-2">
                   <Btn size="sm" variant="outline" className="whitespace-nowrap" loading={saving === 'all-'} onClick={() => downloadAll()}><Download size={14} /> All logs</Btn>
                   <Btn size="sm" variant="outline" className="whitespace-nowrap" loading={saving === 'all-fail'} onClick={() => downloadAll('fail')}><Download size={14} /> Failed only</Btn>

@@ -20,7 +20,7 @@ const { isBotRecord, BOT_PREFIX } = require('./diagContext');
 const ROLES = ['admin', 'office', 'technician', 'leads', 'customer'];
 const BOT = Object.fromEntries(ROLES.map(r => [r, `${BOT_PREFIX}-${r}`]));
 const BOT_CUSTOMER = `${BOT_PREFIX}-customer-record`;
-const PACE_MS = Number(process.env.BOT_PACE_MS || 400);           // "go through it slowly"
+const PACE_MS = Number(process.env.BOT_PACE_MS || 1500);          // go through it slowly — a real pause after every step
 const SLOW_WARN_MS = 4000, SLOW_FAIL_MS = 12000;
 const PORT = process.env.PORT || 8080;
 const BASE = `http://127.0.0.1:${PORT}`;
@@ -152,6 +152,39 @@ async function journey() {
     entryId = r.data?.job_id === jobId ? r.data.id : null;
     return { status: entryId ? 'pass' : 'fail', detail: entryId ? 'on the clock for this job — no manual clock-in needed' : `not clocked in after starting the job (HTTP ${r.status})`, ms: r.ms };
   });
+  await step('Office sees the job as In Progress', async () => {
+    const r = await call('office', 'GET', `/api/jobs/${jobId}`);
+    const ok = r.data?.status === 'in-progress' && !!r.data?.work_started_at;
+    return { status: ok ? 'pass' : 'fail', detail: ok ? 'status and start time show for the office' : `office sees "${r.data?.status}"${r.data?.work_started_at ? '' : ', no start time'}`, ms: r.ms };
+  });
+  await step('Customer sees the visit as in progress in their portal', async () => {
+    const r = await call('customer', 'GET', '/api/portal/jobs');
+    const j = Array.isArray(r.data) && r.data.find(x => x.id === jobId);
+    return { status: j?.status === 'in-progress' ? 'pass' : 'fail', detail: j ? `portal shows "${j.status}"` : `job not in the customer portal (HTTP ${r.status})`, ms: r.ms };
+  });
+  await step('Technician writes a job note and it is saved', async () => {
+    const note = `Bot check note ${Date.now()}`;
+    const w = await call('technician', 'PUT', `/api/jobs/${jobId}`, { notes: note });
+    const r = await call('office', 'GET', `/api/jobs/${jobId}`);
+    const ok = w.status === 200 && r.data?.notes === note && r.data?.status === 'in-progress';
+    return { status: ok ? 'pass' : 'fail', detail: ok ? 'note saved, and saving it did not change the job status' : `note not saved correctly (HTTP ${w.status})`, ms: w.ms + r.ms };
+  });
+  let partId = null;
+  await step('Technician logs a part and it is listed on the job', async () => {
+    const w = await call('technician', 'POST', `/api/jobs/${jobId}/parts`, { name: '⚙︎ Bot test part', quantity: 2, unit_price: 12.5 });
+    partId = w.data?.id || null;
+    const r = await call('office', 'GET', `/api/jobs/${jobId}`);
+    const p = (r.data?.parts || []).find(x => x.id === partId);
+    const ok = w.status === 201 && p && Number(p.quantity) === 2 && Number(p.unit_price) === 12.5;
+    return { status: ok ? 'pass' : 'fail', detail: ok ? 'part saved with the right quantity and price' : `part missing or wrong (HTTP ${w.status} ${w.data?.error || ''})`, ms: w.ms + r.ms };
+  });
+  await step('Part can be removed again', async () => {
+    if (!partId) return { status: 'skip', detail: 'no part to remove' };
+    const d = await call('technician', 'DELETE', `/api/jobs/${jobId}/parts/${partId}`);
+    const r = await call('office', 'GET', `/api/jobs/${jobId}`);
+    const gone = !(r.data?.parts || []).some(x => x.id === partId);
+    return { status: d.status === 200 && gone ? 'pass' : 'fail', detail: gone ? 'part removed' : `part still listed (HTTP ${d.status})`, ms: d.ms + r.ms };
+  });
   await step('Technician takes the finished-work photo', async () => {
     const r = await call('technician', 'POST', `/api/jobs/${jobId}/photos`, { proof: TINY_PNG, proof_type: 'image', caption: 'Completed work' });
     photoId = r.data?.id || null;
@@ -181,7 +214,10 @@ async function journey() {
   });
   await step('Closing the job clocked the technician out automatically', async () => {
     const e = entryId ? await getById('time_entries', entryId) : null;
-    const ok = !!(e && e.clock_out && typeof e.hours === 'number' && e.proof_photo_id === photoId);
+    const span = e && e.clock_out ? (new Date(e.clock_out) - new Date(e.clock_in)) / 3600000 : -1;
+    const hoursRight = e && typeof e.hours === 'number' && Math.abs(e.hours - span) < 0.02;
+    if (e && e.clock_out && !hoursRight) return { status: 'fail', detail: `hours on the timesheet (${e.hours}) don't match the time worked (${span.toFixed(2)})` };
+    const ok = !!(e && e.clock_out && hoursRight && e.proof_photo_id === photoId);
     if (!ok) return { status: 'fail', detail: !e ? 'no timesheet entry' : !e.clock_out ? 'still clocked in after the job was closed' : 'clocked out, but the finished-work photo is not attached' };
     const p = await call('technician', 'GET', `/api/time/${entryId}/proof`);
     return { status: p.data?.proof === TINY_PNG ? 'pass' : 'fail', detail: p.data?.proof === TINY_PNG ? `clocked out (${e.hours}h) with the finished-work photo as proof` : 'proof photo could not be opened from the timesheet', ms: p.ms };
@@ -195,6 +231,11 @@ async function journey() {
     const r = await call('customer', 'GET', '/api/portal/jobs');
     const j = Array.isArray(r.data) && r.data.find(x => x.id === jobId);
     return { status: j && j.status === 'completed' ? 'pass' : 'fail', detail: j ? `shown as "${j.status}"` : `job not in portal (HTTP ${r.status})`, ms: r.ms };
+  });
+  await step('Finished job keeps its sign-off and completion date', async () => {
+    const r = await call('office', 'GET', `/api/jobs/${jobId}`);
+    const ok = r.data?.status === 'completed' && !!r.data?.signed_at && !!r.data?.completed_date;
+    return { status: ok ? 'pass' : 'fail', detail: ok ? `signed off by ${r.data.signed_by}, completed ${r.data.completed_date}` : 'completed job is missing its sign-off or completion date', ms: r.ms };
   });
   await step('Photo still there after the job is closed', async () => {
     const p = await getById('job_photos', photoId);

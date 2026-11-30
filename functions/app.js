@@ -16,6 +16,18 @@ app.use(express.urlencoded({ extended: true, limit: '50mb' }));
 
 app.get('/api/health', (req, res) => res.json({ ok: true, ts: Date.now() }));
 
+// Is the nightly maintenance window open? Public, so the app can show the maintenance
+// screen even on the login page. Sending a login token lets it answer for that person.
+app.get('/api/maintenance', async (req, res) => {
+  let user = null;
+  try {
+    const h = req.headers.authorization || '';
+    if (h.startsWith('Bearer ')) user = require('jsonwebtoken').verify(h.slice(7), require('./middleware/auth').JWT_SECRET);
+  } catch { /* not signed in / expired — answer as a visitor */ }
+  try { res.set('Cache-Control', 'no-store').json(await require('./lib/maintenance').statusFor(user)); }
+  catch { res.json({ active: false, allowed: true }); }   // never lock anyone out because this failed
+});
+
 // Security watch (probes, crashes, auth bursts) + the health bot's request guard.
 const security = require('./lib/security');
 app.use(security.monitor());

@@ -157,19 +157,21 @@ router.get('/vendor-invoices', vendorInvoices);
 router.post('/vendor-invoices', vendorInvoices);
 
 // GET or POST /api/cron/health-sweep — Clarke Mechanical Bot's scheduled sweep.
-// Self-gates to once every ~2 hours; pass ?force=1 to run regardless (GitHub
-// Actions does, right after the browser checks). Alerts admins on every failing run.
+// The nightly GitHub Actions job calls this (with ?force=1&nightly=1) right after the
+// browser checks; when the sweep finishes it closes the maintenance window. Without
+// ?force=1 it self-gates, so calling it more often never doubles up.
 async function healthSweep(req, res) {
   try {
     const force = req.query.force === '1' || req.body?.force === true;
+    const nightly = req.query.nightly === '1';
     const { runScheduledSweep } = require('../lib/diagnostics');
     // ?async=1 answers right away and runs the sweep in the background (keeps the
     // GitHub Actions job short); results + alerts arrive the same way either way.
     if (req.query.async === '1') {
-      runScheduledSweep({ force }).then(r => console.log('[health-sweep]', JSON.stringify(r))).catch(e => console.error('[health-sweep]', e.message));
+      runScheduledSweep({ force, nightly }).then(r => console.log('[health-sweep]', JSON.stringify(r))).catch(e => console.error('[health-sweep]', e.message));
       return res.status(202).json({ ok: true, started: true });
     }
-    const result = await runScheduledSweep({ force });
+    const result = await runScheduledSweep({ force, nightly });
     res.json({ ok: true, ...result });
   } catch (e) {
     console.error('[cron] health-sweep failed:', e.message);

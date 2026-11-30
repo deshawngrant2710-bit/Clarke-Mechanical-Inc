@@ -20,9 +20,9 @@ app.listen(PORT, async () => {
   setTimeout(tick, 15_000);
   setInterval(tick, 60 * 60 * 1000);
 
-  // Clarke Mechanical Bot — health sweep every 2 hours. GitHub Actions is the main
-  // trigger (it also wakes this free-tier server); this timer is a backup while the
-  // server is awake. The call self-gates, so checking every 15 minutes never doubles up.
+  // Clarke Mechanical Bot — the full check runs every night at 11 PM Eastern, driven by
+  // GitHub Actions (which also wakes this free-tier server). This timer is only a backup
+  // for a night GitHub missed; the call self-gates, so ticking often never doubles up.
   const { runScheduledSweep } = require('./lib/diagnostics');
   const sweepTick = () => runScheduledSweep().then(s => console.log('[health-sweep]', s)).catch(e => console.error('[health-sweep]', e.message));
   setTimeout(sweepTick, 5 * 60_000);
