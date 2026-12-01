@@ -185,7 +185,13 @@ router.get('/:id', async (req, res) => {
     technician_name: tech?.name || null,
     additional_technician_ids: addlIds,
     additional_technician_names: addlIds.map(id => userName[id]).filter(Boolean),
-    photos,
+    // New builds get a small thumbnail per photo (the full picture loads when tapped),
+    // which makes the job open in a fraction of the time on a weak signal. Older app
+    // builds don't know about thumbnails, so they still get the full pictures.
+    photos: photos.sort((a, b) => (a.created_at || '').localeCompare(b.created_at || '')).map(p => (
+      req.headers['x-app-build'] && p.thumb
+        ? { id: p.id, job_id: p.job_id, caption: p.caption || null, proof_type: p.proof_type || 'image', source: p.source || null, created_at: p.created_at, thumb: p.thumb, has_full: true }
+        : p)),
     parts: parts.sort((a, b) => (a.created_at || '').localeCompare(b.created_at || '')),
   });
 });
@@ -416,8 +422,10 @@ router.post('/:id/photos', async (req, res) => {
   if (!job) return res.status(404).json({ error: 'Job not found' });
   const { proof, proof_type, caption } = req.body || {};
   if (!proof) return res.status(400).json({ error: 'A photo or PDF is required' });
+  const t = req.body?.thumb;
+  const thumb = typeof t === 'string' && t.startsWith('data:image/') && t.length < 120000 ? t : null;
   const saved = await create('job_photos', uuid(), {
-    job_id: req.params.id, proof, proof_type: proof_type || 'image',
+    job_id: req.params.id, proof, thumb, proof_type: proof_type || 'image',
     caption: caption || null, source: 'staff', created_at: new Date().toISOString(),
   });
   res.status(201).json({ id: saved.id, caption: saved.caption, proof_type: saved.proof_type, created_at: saved.created_at });

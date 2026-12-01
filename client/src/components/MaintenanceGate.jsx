@@ -46,12 +46,13 @@ export default function MaintenanceGate({ children }) {
       schedule(s);
     };
     // Check often while maintenance is on or about to start (10:55 PM–1 AM Eastern);
-    // otherwise only now and then, so an idle tab doesn't keep the server awake.
+    // otherwise every 2 minutes while the app is on screen (hidden tabs don't check),
+    // so a maintenance run started by hand in the daytime shows up quickly too.
     const schedule = (s) => {
       clearTimeout(timer.current);
       const h = nyHour(), m = new Date().getMinutes();
       const nearWindow = h === 23 || h === 0 || (h === 22 && m >= 55);
-      timer.current = setTimeout(check, s?.active ? 20000 : nearWindow ? 60000 : 10 * 60000);
+      timer.current = setTimeout(check, s?.active ? 20000 : nearWindow ? 60000 : 2 * 60000);
     };
     check();
     const onVis = () => { if (document.visibilityState === 'visible') check(); };

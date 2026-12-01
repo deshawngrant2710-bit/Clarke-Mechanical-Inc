@@ -33,6 +33,9 @@ const security = require('./lib/security');
 app.use(security.monitor());
 app.use(require('./lib/diagContext').middleware(require('./middleware/auth').JWT_SECRET));
 
+// Note which build of the app each staff member's devices run (admin: Bot page → App versions).
+app.use(require('./lib/appSeen').middleware(require('./middleware/auth').JWT_SECRET));
+
 // Dedupe offline sync retries (requests carrying an X-Op-Id header).
 app.use(require('./middleware/idempotency'));
 

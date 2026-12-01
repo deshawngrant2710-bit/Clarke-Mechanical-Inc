@@ -17,6 +17,7 @@
 //  the queue after the server confirms (2xx). Server errors mark the item
 //  'failed' (tap to retry); a 409 marks it 'conflict' for admin review.
 // ---------------------------------------------------------------------------
+import axios from 'axios';
 import { idbGet, idbAll, idbDel, idbSet, idbPutStrict } from './idb';
 
 const DEVICE_KEY = 'cm_device_id';
@@ -66,16 +67,24 @@ const QUEUE_V = 2;            // queue item format; older items are repaired on 
 const MAX_AUTO_RETRIES = 6;   // server-rejected items stop auto-retrying after this (manual Retry still works)
 
 // Timeouts — without these a weak signal leaves every screen spinning forever.
-const T_READ_CACHED = 12000;  // a saved copy exists → fall back to it quickly
 const T_READ = 45000;         // nothing saved → give a sleeping server time to wake
-const T_WRITE_QUEUEABLE = 45000;
+const T_READ_WEAK = 8000;     // nothing saved AND signal already known to be bad → don't hang
+const T_WRITE_SMALL = 10000;  // status / notes / clock: if it hasn't gone through by now, save it on the device
+const T_WRITE_PHOTO = 20000;  // photo / signature: same, with a little more room
 const T_WRITE = 60000;
 const T_SLOW = 120000;        // AI + background re-uploads on a slow link
-const T_PROBE = 6000;
+const T_PROBE = 10000;
+// Weak signal ("one bar" in a basement) is worse than none: requests don't fail, they
+// crawl. So the app never waits on the network when it has a saved copy:
+const RACE_MS = 2500;         // saved copy exists + no answer within this → show the copy, refresh in the background
+const FAST_MS = 2000;         // a server answer quicker than this counts as "good signal"
+const BG_REFRESH_EVERY = 60000;
 
 // --- observable state for the UI ---
 const listeners = new Set();
-let state = { online: navigator.onLine !== false, pending: 0, failed: 0, syncing: false, lastSync: null, lastWarm: null, warming: false, items: [] };
+// online = signal is GOOD (screens use the network). slow = server reachable but crawling
+// (screens use saved copies; uploads still trickle out in the background).
+let state = { online: navigator.onLine !== false, slow: false, pending: 0, failed: 0, syncing: false, lastSync: null, lastWarm: null, warming: false, items: [] };
 function emit() { state = { ...state }; listeners.forEach(l => l(state)); }
 export function subscribe(fn) { listeners.add(fn); fn(state); return () => listeners.delete(fn); }
 export function getState() { return state; }
@@ -195,6 +204,7 @@ async function enqueue(cfg) {
   }
   try { if (create) await addToListCache(cfg.url, item.optimistic); else await applyOptimistic(item); } catch { /* display only */ }
   await refreshCounts();
+  if (reachable) setTimeout(() => { processQueue(); }, 50);   // weak signal: start trickling it out right away
   return item;
 }
 
@@ -250,29 +260,139 @@ function overlayPending(url, data) {
 }
 
 // --- connectivity ---
+// Two separate questions:
+//   reachable — does the server answer at all?  → background uploads may run
+//   online    — does it answer FAST?            → screens may wait on the network
+// A weak signal is reachable but not online: the app works from saved copies and
+// saves new work on the device instantly, while uploads go out in the background.
+let reachable = navigator.onLine !== false;
+let fastStreak = 0;
 function setOnline(v) {
-  if (state.online !== v) { state.online = v; emit(); if (v) processQueue(); }
+  if (v) fastStreak = Math.max(fastStreak, 2); else fastStreak = 0;
+  const slow = !v && reachable;
+  if (state.online !== v || state.slow !== slow) { state.online = v; state.slow = slow; emit(); }
+  if (v) { reachable = true; processQueue(); }
 }
-// While offline, quietly check for the server every few seconds. The phone's own
-// "online" signal can't be trusted on weak service, so this is what brings the app
+function setReachable(v) {
+  const was = reachable; reachable = v;
+  const slow = v && !state.online;
+  if (state.slow !== slow) { state.slow = slow; emit(); }
+  if (v && !was) processQueue();
+}
+// Count a server answer: quick answers build towards "good signal" (it takes two in a
+// row, so one lucky packet in a basement doesn't flip the app back to waiting on the network).
+function sawAnswer(ms) {
+  setReachable(true);
+  if (ms <= FAST_MS) { fastStreak++; if (fastStreak >= 2 && !state.online) setOnline(true); }
+  else if (!state.online) fastStreak = 0;
+}
+// While signal is bad, quietly check for the server every few seconds. The phone's own
+// "online" indicator can't be trusted on weak service, so this is what brings the app
 // back and starts the uploads — no need to close and reopen it.
-let probing = false;
+let probing = false, slowProbes = 0;
 async function probe() {
   if (probing || !_api) return;
   probing = true;
-  try { await _api.get('/health', { _probe: true, timeout: T_PROBE, params: { t: Date.now() } }); setOnline(true); }
-  catch (e) { if (e?.response) setOnline(true); /* server answered → we're connected */ }
+  const t = Date.now();
+  try { await _api.get('/health', { _probe: true, timeout: T_PROBE, params: { t } }); slowProbes = 0; sawAnswer(Date.now() - t); }
+  catch (e) {
+    if (e?.response) { slowProbes = 0; sawAnswer(Date.now() - t); }
+    else {
+      fastStreak = 0;
+      // A check that merely timed out may just be a very slow link — uploads can still
+      // get through, so only call it "no signal" after two in a row. A hard network
+      // error means no signal right now.
+      const timedOut = e?.code === 'ECONNABORTED' || /timeout/i.test(e?.message || '');
+      if (!timedOut || ++slowProbes >= 2) setReachable(false);
+    }
+  }
   finally { probing = false; }
+  // One quick answer → confirm with a second check shortly, so good signal is picked up in seconds.
+  if (!state.online && fastStreak === 1) setTimeout(probe, 2500);
 }
 if (typeof window !== 'undefined') {
   window.addEventListener('online', () => { probe(); });
-  window.addEventListener('offline', () => setOnline(false));
+  window.addEventListener('offline', () => { setReachable(false); setOnline(false); });
   setInterval(() => {
     if (state.online === false) probe();
-    else if (state.pending > 0 || state.items.some(it => it.status === 'failed' && (it.attempts || 0) < MAX_AUTO_RETRIES)) processQueue();
+    if (reachable && (state.pending > 0 || state.items.some(it => it.status === 'failed' && (it.attempts || 0) < MAX_AUTO_RETRIES))) processQueue();
   }, 8000);
   // Coming back to the app (unlocking the phone) is the most common moment signal returns.
   document.addEventListener?.('visibilitychange', () => { if (document.visibilityState === 'visible') { if (state.online === false) probe(); else processQueue(); } });
+}
+
+// A saved copy was shown; fetch the fresh one quietly and tell open screens if it changed.
+const announce = (name, detail) => { try { window.dispatchEvent(new CustomEvent(name, { detail })); } catch { /* ignore */ } };
+const sameData = (a, b) => { try { return JSON.stringify(a) === JSON.stringify(b); } catch { return false; } };
+async function storeFresh(url, fresh, previous) {
+  if (!isCacheableBody(fresh, url)) return;
+  try { await idbSet('cache', url, { data: fresh, at: Date.now(), v: CACHE_SCHEMA }); } catch { /* ignore */ }
+  if (!sameData(fresh, previous)) announce('cm-refreshed', { url });
+}
+const lastBg = new Map();
+function bgRefresh(url, previous, force = false) {
+  if (!_api || !reachable || (typeof navigator !== 'undefined' && navigator.onLine === false)) return;
+  const now = Date.now();
+  if (!force && now - (lastBg.get(url) || 0) < BG_REFRESH_EVERY) return;
+  lastBg.set(url, now);
+  if (lastBg.size > 200) lastBg.clear();
+  _api.get(url, { _bg: true, timeout: T_READ, __previous: previous }).catch(() => {});
+}
+
+// Something saved on the phone just reached the server. Put the server's version into
+// the saved copies straight away, so the photo/part/status never "disappears" from the
+// screen in the moment between "uploaded" and "screen refreshed" on a slow connection.
+async function afterSynced(item, url, resp) {
+  try {
+    const m = (item.method || '').toLowerCase();
+    const d = bodyOf(item.data) || {};
+    const ph = url.match(/^\/jobs\/([^/]+)\/photos$/), pt = url.match(/^\/jobs\/([^/]+)\/parts$/), jb = url.match(/^\/jobs\/([^/]+)$/);
+    const jobId = (ph || pt || jb || url.match(/^\/jobs\/([^/]+)\//) || [])[1];
+    if (m === 'post' && (ph || pt) && resp?.data?.id) {
+      const c = await idbGet('cache', `/jobs/${jobId}`);
+      if (c?.data) {
+        const entry = ph
+          ? { id: resp.data.id, job_id: jobId, caption: resp.data.caption ?? d.caption ?? null, proof_type: resp.data.proof_type || d.proof_type || 'image', created_at: resp.data.created_at || item.createdAt, ...(d.thumb ? { thumb: d.thumb, has_full: true } : { proof: d.proof }) }
+          : resp.data;
+        const key = ph ? 'photos' : 'parts';
+        c.data = { ...c.data, [key]: [...(c.data[key] || []).filter(x => x.id !== entry.id && x.id !== 'tmp-' + item.opId), entry] };
+        await idbSet('cache', `/jobs/${jobId}`, c);
+      }
+    }
+    if (m === 'put' && jb && resp?.data && typeof resp.data === 'object') {
+      const { photos: _p, parts: _q, ...fields } = resp.data;
+      await patchCachedRecord('/jobs', jobId, { ...fields, _pending: false });
+    }
+    // …and fetch the authoritative copies in the background (no throttle).
+    if (jobId) { bgRefresh(`/jobs/${jobId}`, (await idbGet('cache', `/jobs/${jobId}`))?.data, true); }
+    if ((jb && d.status) || /^\/time\//.test(url) || /\/signoff$/.test(url)) {
+      bgRefresh('/time/active', (await idbGet('cache', '/time/active'))?.data, true);
+      if (jb) bgRefresh('/jobs', (await idbGet('cache', '/jobs'))?.data, true);
+    }
+  } catch { /* display only */ }
+}
+
+// Read from the network, but never keep the screen waiting when a saved copy exists:
+// if the server hasn't answered within RACE_MS, hand back the copy now and let the
+// real request finish in the background.
+let netAdapter = null;
+function raceAdapter(copy) {
+  return (cfg) => new Promise((resolve, reject) => {
+    let done = false;
+    const t0 = Date.now();
+    const real = netAdapter(cfg);
+    const timer = setTimeout(async () => {
+      if (done) return; done = true;
+      setOnline(false);                                   // crawling → switch to "work from this device"
+      await ready;
+      resolve({ data: overlayPending(cfg.url, copy), status: 200, statusText: 'OK (saved copy)', headers: {}, config: cfg, request: null, fromCache: true });
+      real.then((r) => { setReachable(true); return storeFresh(cfg.url, bodyOf(r.data), copy); }).catch(() => {});
+    }, RACE_MS);
+    real.then(
+      (r) => { if (done) return; done = true; clearTimeout(timer); sawAnswer(Date.now() - t0); resolve(r); },
+      (e) => { if (done) return; done = true; clearTimeout(timer); reject(e); },
+    );
+  });
 }
 
 // --- background upload ---
@@ -280,7 +400,7 @@ let _api = null;
 let ready = Promise.resolve();   // resolves once the saved queue has been loaded
 let processing = false;
 export async function processQueue() {
-  if (processing || state.online === false || !_api) return;
+  if (processing || !reachable || !_api) return;
   processing = true;
   try {
     // 'syncing' is included: an upload interrupted by the app closing must be retried,
@@ -314,19 +434,20 @@ export async function processQueue() {
             }
           }
         }
-        await idbDel('queue', item.opId);        // confirmed by server → drop it
+        await afterSynced(item, url, resp);      // server's version goes into the saved copies first…
+        await idbDel('queue', item.opId);        // …then the queued item is dropped (confirmed by server)
         done++;
       } catch (err) {
         if (err && err.response) {                // server answered → real error
           item.status = err.response.status === 409 ? 'conflict' : 'failed';
           item.error = err.response.data?.error || `HTTP ${err.response.status}`;
           item.attempts += 1; await idbSet('queue', null, item);
-        } else {                                  // still offline → stop, keep pending
-          item.status = 'pending'; await idbSet('queue', null, item); break;
+        } else {                                  // no answer → stop, keep pending, wait for the next check
+          item.status = 'pending'; await idbSet('queue', null, item); setReachable(false); break;
         }
       }
     }
-    if (done && typeof window !== 'undefined') { try { window.dispatchEvent(new CustomEvent('cm-synced', { detail: { count: done } })); } catch { /* ignore */ } }
+    if (done && typeof window !== 'undefined') announce('cm-synced', { count: done });
   } finally {
     processing = false; state.syncing = false; state.lastSync = new Date().toISOString();
     await refreshCounts();
@@ -368,8 +489,11 @@ export async function warmCache() {
   try {
     const me = currentTech();
     const list = (await idbGet('cache', '/jobs'))?.data || [];
-    const today = new Date().toISOString().slice(0, 10);
-    const mine = list.filter(j => (j.technician_id === me || (j.additional_technician_ids || []).includes(me)) && j.scheduled_date === today);
+    // Today and the next two days, so tomorrow's first job opens fully in a basement too.
+    const day = (n) => { const d = new Date(); d.setDate(d.getDate() + n); return d.toISOString().slice(0, 10); };
+    const from = day(-1), to = day(2);
+    const mine = list.filter(j => (j.technician_id === me || (j.additional_technician_ids || []).includes(me))
+      && !['completed', 'cancelled'].includes(j.status) && j.scheduled_date >= from && j.scheduled_date <= to).slice(0, 12);
     for (const j of mine) { try { await _api.get(`/jobs/${j.id}`); ok++; } catch { failed++; } }
   } catch { /* ignore */ }
   state.warming = false; state.lastWarm = new Date().toISOString(); emit();
@@ -403,19 +527,43 @@ export function installOffline(api) {
     const method = (cfg.method || 'get').toLowerCase();
     const queueable = isQueueable(cfg);
     const cacheable = method === 'get' && isCacheableGet(cfg.url);
-    let hasCopy = false;
-    if (cacheable) { try { const c = await idbGet('cache', cfg.url); hasCopy = !!c && c.v === CACHE_SCHEMA && isCacheableBody(c.data, cfg.url); } catch { /* ignore */ } }
+    cfg.__t0 = Date.now();
+    let copy;                                  // the saved copy of this screen's data, if any
+    if (cacheable) { try { const c = await idbGet('cache', cfg.url); if (c && c.v === CACHE_SCHEMA && isCacheableBody(c.data, cfg.url)) copy = c; } catch { /* ignore */ } }
+    // A job never opened on this phone still has its row in the saved job list — good
+    // enough to show immediately while the full job loads in the background.
+    if (!copy && method === 'get') {
+      const jm0 = (cfg.url || '').match(/^\/jobs\/([^/?]+)$/);
+      if (jm0) {
+        try {
+          const lc = await idbGet('cache', '/jobs');
+          const row = Array.isArray(lc?.data) ? lc.data.find(j => j.id === jm0[1]) : null;
+          if (row) copy = { data: { photos: [], parts: [], ...row, _partial: true }, partial: true };
+        } catch { /* ignore */ }
+      }
+    }
+    const hasCopy = !!copy;
+    const background = !!(cfg._skipQueue || cfg._probe || cfg._bg);
+    const knownOffline = state.online === false || (typeof navigator !== 'undefined' && navigator.onLine === false);
 
     // Never wait forever on a weak signal.
     if (!cfg.timeout) {
       const slow = /^\/(assistant|ai)\b/.test(cfg.url || '');
-      cfg.timeout = slow ? T_SLOW : cacheable ? (hasCopy ? T_READ_CACHED : T_READ) : queueable ? T_WRITE_QUEUEABLE : method === 'get' ? T_READ : T_WRITE;
+      const heavy = !!(cfg.data && typeof cfg.data === 'object' && (cfg.data.proof || cfg.data.signature));
+      cfg.timeout = slow ? T_SLOW : queueable ? (heavy ? T_WRITE_PHOTO : T_WRITE_SMALL)
+        : method === 'get' ? (knownOffline && !background ? T_READ_WEAK : T_READ) : T_WRITE;
     }
-    // Already known to be offline → don't even try the network for things we can
-    // answer from the device (saved copy / save-for-later). Instant, no spinner.
-    const knownOffline = state.online === false || (typeof navigator !== 'undefined' && navigator.onLine === false);
-    if (knownOffline && !cfg._skipQueue && !cfg._probe && ((cacheable && hasCopy) || queueable)) {
-      cfg.adapter = () => Promise.reject(Object.assign(new Error('Offline'), { config: cfg, code: 'ERR_NETWORK', isOfflineShortcut: true }));
+    if (!background) {
+      if (knownOffline && ((cacheable && hasCopy) || queueable)) {
+        // Signal already known to be bad → don't touch the network for things the device
+        // can answer itself (saved copy / save-for-later). Instant, no spinner.
+        cfg.adapter = () => Promise.reject(Object.assign(new Error('Offline'), { config: cfg, code: 'ERR_NETWORK', isOfflineShortcut: true }));
+        if (cacheable && hasCopy) bgRefresh(cfg.url, copy.data);      // …but keep the copy fresh when the server is reachable
+      } else if (cacheable && hasCopy && netAdapter) {
+        // Signal looks fine → ask the server, but fall back to the saved copy after RACE_MS.
+        cfg.timeout = T_READ;
+        cfg.adapter = raceAdapter(copy.data);
+      }
     }
 
     if (queueable) {
@@ -434,20 +582,27 @@ export function installOffline(api) {
   api.interceptors.response.use(
     async (resp) => {
       const cfg = resp.config || {};
+      if (resp.fromCache) return resp;                    // a saved copy, already prepared — not news from the server
       if ((cfg.method || 'get').toLowerCase() === 'get' && isCacheableGet(cfg.url) && isCacheableBody(resp.data, cfg.url)) {
-        try { await idbSet('cache', cfg.url, { data: resp.data, at: Date.now(), v: CACHE_SCHEMA }); } catch { /* ignore */ }
+        if (cfg._bg) await storeFresh(cfg.url, resp.data, cfg.__previous);
+        else { try { await idbSet('cache', cfg.url, { data: resp.data, at: Date.now(), v: CACHE_SCHEMA }); } catch { /* ignore */ } }
         await ready;
         resp.data = overlayPending(cfg.url, resp.data);
       }
-      setOnline(true);
+      // Background uploads/refreshes prove the server is reachable, but say nothing about
+      // speed (a big photo is slow on any signal) — only ordinary requests are timed.
+      if (cfg._bg || cfg._skipQueue) setReachable(true);
+      else if (!cfg._probe) sawAnswer(Date.now() - (cfg.__t0 || Date.now()));
       return resp;
     },
     async (error) => {
       const cfg = error?.config || {};
-      if (cfg._skipQueue || cfg._probe) return Promise.reject(error);   // background retry / probe — don't re-queue
-      if (error?.response) setOnline(true);               // the server answered (even with an error) → connected
+      if (cfg._skipQueue || cfg._probe || cfg._bg) return Promise.reject(error);   // background work — don't re-queue
+      if (error?.response) sawAnswer(Date.now() - (cfg.__t0 || Date.now()));        // the server answered (even with an error)
       const isNetwork = !error?.response;                 // no response → offline / timeout / network
       if (isNetwork) {
+        // A timeout means the server is there but crawling; anything else means no signal at all.
+        if (!error.isOfflineShortcut && !(error.code === 'ECONNABORTED' || /timeout/i.test(error.message || ''))) setReachable(false);
         setOnline(false);
         const m = (cfg.method || 'get').toLowerCase();
         if (m === 'get' && isCacheableGet(cfg.url)) {
@@ -457,6 +612,17 @@ export function installOffline(api) {
           if (c && c.v === CACHE_SCHEMA && isCacheableBody(c.data, cfg.url)) {
             await ready;
             return { data: overlayPending(cfg.url, c.data), status: 200, statusText: 'OK (cache)', headers: {}, config: cfg, fromCache: true };
+          }
+          // This exact job was never opened on this phone — but it IS in the saved job
+          // list, so show what we have (details, address, status) instead of an error.
+          const jm = (cfg.url || '').match(/^\/jobs\/([^/?]+)$/);
+          if (jm) {
+            const listCopy = await idbGet('cache', '/jobs');
+            const row = Array.isArray(listCopy?.data) ? listCopy.data.find(j => j.id === jm[1]) : null;
+            if (row) {
+              await ready;
+              return { data: overlayPending(cfg.url, { photos: [], parts: [], ...row, _partial: true }), status: 200, statusText: 'OK (from job list)', headers: {}, config: cfg, fromCache: true };
+            }
           }
         }
         if (isQueueable(cfg)) {
@@ -471,6 +637,7 @@ export function installOffline(api) {
       return Promise.reject(error);
     }
   );
+  try { netAdapter = axios.getAdapter(api.defaults.adapter); } catch { netAdapter = null; }
   ready = loadIdMap().then(repairQueue).then(refreshCounts).catch(() => {});
   ready.finally(() => {
     processQueue();

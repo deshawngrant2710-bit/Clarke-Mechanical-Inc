@@ -211,6 +211,25 @@ router.post('/maintenance/end', async (req, res) => {
   catch (e) { res.status(500).json({ error: e.message }); }
 });
 
+// GET /api/diagnostics/app-versions — which build each staff member's iPhone app / browser runs.
+router.get('/app-versions', async (req, res) => {
+  try {
+    const staff = (await list('users')).filter(u => u.role !== 'customer');
+    const builds = staff.flatMap(u => [u.client_app_build, u.client_web_build]).filter(Boolean).sort();
+    const latest = builds[builds.length - 1] || null;
+    // "Behind" = more than an hour older than the newest build anyone is running.
+    const behind = (b) => !b || (latest && new Date(latest) - new Date(b) > 3600000);
+    res.json({
+      latest,
+      staff: staff.map(u => ({
+        id: u.id, name: u.name || u.email || 'Staff', role: u.role,
+        app: u.client_app_seen ? { build: u.client_app_build || null, seen: u.client_app_seen, outdated: behind(u.client_app_build) } : null,
+        web: u.client_web_seen ? { build: u.client_web_build || null, seen: u.client_web_seen, outdated: behind(u.client_web_build) } : null,
+      })).filter(p => p.app || p.web).sort((a, b) => a.name.localeCompare(b.name)),
+    });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
 // GET /api/diagnostics/trash — what the bot's housekeeping removed in the last 30 days.
 router.get('/trash', async (req, res) => {
   try {

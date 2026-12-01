@@ -42,6 +42,7 @@ export default function JobDetail() {
   const [job, setJob] = useState(null);
   const [loadError, setLoadError] = useState(null);
   const [donePhotoOpen, setDonePhotoOpen] = useState(false);
+  const [viewPhoto, setViewPhoto] = useState(null);
   const [customers, setCustomers] = useState([]);
   const [employees, setEmployees] = useState([]);
   const [editModal, setEditModal] = useState(false);
@@ -188,7 +189,7 @@ export default function JobDetail() {
   }
   useEffect(load, [id]);
   // Queued work just reached the server → refresh so "waiting" badges clear.
-  useEffect(() => { const h = () => load(); window.addEventListener('cm-synced', h); return () => window.removeEventListener('cm-synced', h); }, [id]);
+  useEffect(() => { const h = () => load(); window.addEventListener('cm-synced', h); window.addEventListener('cm-refreshed', h); return () => { window.removeEventListener('cm-synced', h); window.removeEventListener('cm-refreshed', h); }; }, [id]);
   useEffect(() => { api.get('/auth/public-info').then(r => { setBiz(r.data || {}); setBizPhone(r.data.business_phone || ''); }).catch(() => {}); }, []);
 
   async function handleSave() {
@@ -291,8 +292,7 @@ export default function JobDetail() {
     const t = toast.loading(`Saving ${files.length} photo${files.length === 1 ? '' : 's'}…`);
     for (const file of files) {
       try {
-        const { proof, proof_type } = await fileToProof(file);
-        const r = await api.post(`/jobs/${id}/photos`, { proof, proof_type });
+        const r = await api.post(`/jobs/${id}/photos`, await fileToProof(file));
         if (r.queued) queued++; else ok++;
       } catch (err) { toast.error(`${file.name}: ${err.response?.data?.error || err.message || 'upload failed'}`, { duration: 8000 }); }
     }
@@ -300,6 +300,13 @@ export default function JobDetail() {
     if (ok) toast.success(`${ok} photo${ok === 1 ? '' : 's'} uploaded`);
     if (queued) toast.success(`${queued} photo${queued === 1 ? '' : 's'} saved on this device — will upload automatically when you're back online`, { duration: 7000, icon: '📥' });
     load();
+  }
+  // Job screens carry small thumbnails; the full picture is fetched when one is tapped.
+  async function openPhoto(p) {
+    if (p.proof) { setViewPhoto({ src: p.proof }); return; }
+    setViewPhoto({ loading: true, src: p.thumb });
+    try { const { data } = await api.get(`/jobs/${id}/photos/${p.id}`); setViewPhoto({ src: data.proof || p.thumb }); }
+    catch { setViewPhoto({ src: p.thumb, note: 'Showing the small version — the full-size photo needs signal.' }); }
   }
   async function removePhoto(pid) {
     if (!confirm('Remove this photo?')) return;
@@ -513,6 +520,11 @@ export default function JobDetail() {
 
   return (
     <div className="animate-fade-in">
+      {job._partial && (
+        <div className="mb-3 px-3.5 py-2.5 rounded-xl bg-amber-50 border border-amber-200 text-sm text-amber-800">
+          <span className="font-semibold">Limited view — no signal.</span> You can start the job, add photos and notes, and mark it done; they're saved on this phone and upload by themselves. Earlier photos and parts will show once you have signal.
+        </div>
+      )}
       <button onClick={() => navigate('/jobs')} className="flex items-center gap-1.5 text-sm text-slate-500 hover:text-slate-800 mb-4 transition-colors">
         <ArrowLeft size={15} /> Back to jobs
       </button>
@@ -868,9 +880,9 @@ export default function JobDetail() {
                           <Camera size={22} /><span className="text-xs mt-1">Open PDF</span>
                         </a>
                       ) : (
-                        <a href={p.proof} target="_blank" rel="noreferrer" className="block">
-                          <img src={p.proof} alt={p.caption || 'job photo'} className="w-full h-32 object-cover group-hover:scale-105 transition-transform duration-300" />
-                        </a>
+                        <button type="button" onClick={() => openPhoto(p)} className="block w-full" aria-label="View photo full size">
+                          <img src={p.thumb || p.proof} alt={p.caption || 'job photo'} loading="lazy" className="w-full h-32 object-cover group-hover:scale-105 transition-transform duration-300" />
+                        </button>
                       )}
                       {p._pending && (
                         <span className={`absolute bottom-0 inset-x-0 text-[11px] font-semibold text-white text-center py-1 ${p._failed ? 'bg-red-600/90' : 'bg-amber-500/90'}`}>
@@ -1032,6 +1044,13 @@ export default function JobDetail() {
           </div>
         </div>
       </Modal>
+      {viewPhoto && (
+        <div className="fixed inset-0 z-[10000] bg-slate-900/90 flex flex-col items-center justify-center p-3" onClick={() => setViewPhoto(null)}>
+          <button type="button" aria-label="Close photo" className="absolute top-3 right-3 w-12 h-12 rounded-full bg-white/15 text-white text-2xl leading-none flex items-center justify-center" style={{ marginTop: 'env(safe-area-inset-top)' }}>×</button>
+          <img src={viewPhoto.src} alt="job photo, full size" className="max-w-full max-h-[82dvh] object-contain rounded-lg" />
+          <p className="mt-3 text-sm text-white/80">{viewPhoto.loading ? 'Loading full-size photo…' : (viewPhoto.note || 'Tap anywhere to close')}</p>
+        </div>
+      )}
       <WorkDonePhoto open={donePhotoOpen} jobTitle={job.title} onClose={() => setDonePhotoOpen(false)}
         onConfirm={(proof) => updateStatus('awaiting-signoff', proof)} allowSkip={user?.role !== 'technician'} />
     </div>

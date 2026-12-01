@@ -1,5 +1,6 @@
 import { useOffline } from '../context/OfflineContext';
 import PageHeader from '../components/PageHeader';
+import { APP_BUILD, APP_PLATFORM, buildLabel } from '../lib/appVersion';
 import { RefreshCw, WifiOff, CheckCircle2, AlertTriangle, Clock, Trash2, UploadCloud, Download } from 'lucide-react';
 
 function describe(it) {
@@ -44,7 +45,7 @@ export default function SyncQueue() {
 
       <div className={`mb-3 flex items-center gap-2 text-sm px-3 py-2 rounded-xl ${o?.online ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-100 text-slate-600'}`}>
         {o?.online ? <CheckCircle2 size={16} /> : <WifiOff size={16} />}
-        {o?.online ? 'Connected' : 'Offline — changes are saved on this device'}
+        {o?.online ? 'Connected' : o?.slow ? 'Weak signal — working from this device, uploads continue in the background' : 'No signal — changes are saved on this device'}
         <span className="ml-auto flex gap-2">
           {o?.failed > 0 && <button onClick={o.retryFailed} className="text-blue-600 font-medium">Retry all</button>}
           {o?.pending > 0 && o?.online && <button onClick={o.sync} className="text-blue-600 font-medium">Sync now</button>}
@@ -111,6 +112,9 @@ export default function SyncQueue() {
           })}
         </div>
       )}
+      <p className="mt-6 text-center text-xs text-slate-400">
+        {APP_PLATFORM === 'app' ? 'iPhone app' : 'Website'} · version {buildLabel(APP_BUILD)}
+      </p>
     </div>
   );
 }

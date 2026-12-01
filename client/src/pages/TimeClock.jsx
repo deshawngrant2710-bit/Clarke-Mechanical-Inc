@@ -35,7 +35,7 @@ export default function TimeClock() {
     }).catch(() => setLoading(false));
   }
   useEffect(() => { load(); }, []);
-  useEffect(() => { const h = () => load(); window.addEventListener('cm-synced', h); return () => window.removeEventListener('cm-synced', h); }, []);
+  useEffect(() => { const h = () => load(); window.addEventListener('cm-synced', h); window.addEventListener('cm-refreshed', h); return () => { window.removeEventListener('cm-synced', h); window.removeEventListener('cm-refreshed', h); }; }, []);
   useEffect(() => { const t = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(t); }, []);
 
   async function viewProof(id) {

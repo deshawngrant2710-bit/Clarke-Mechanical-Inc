@@ -1,4 +1,5 @@
 import axios from 'axios';
+import { APP_BUILD, APP_PLATFORM } from '../lib/appVersion';
 
 // Dev uses the Vite proxy ("/api"); production build uses the Render backend URL
 // injected at build time via VITE_API_URL (e.g. https://clarke-mechanical-api.onrender.com/api).
@@ -11,6 +12,9 @@ const api = axios.create({ baseURL: import.meta.env.VITE_API_URL || (import.meta
 api.interceptors.request.use(config => {
   const token = localStorage.getItem('token');
   if (token) config.headers.Authorization = `Bearer ${token}`;
+  // Tell the server which build this device runs (shown to admins on the Bot page).
+  if (APP_BUILD) config.headers['X-App-Build'] = APP_BUILD;
+  config.headers['X-App-Platform'] = APP_PLATFORM;
   return config;
 });
 

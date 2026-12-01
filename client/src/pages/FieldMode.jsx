@@ -58,7 +58,7 @@ export default function FieldMode() {
     }).catch(() => setLoading(false));
   }
   useEffect(load, []);
-  useEffect(() => { window.addEventListener('cm-synced', load); return () => window.removeEventListener('cm-synced', load); }, []);
+  useEffect(() => { window.addEventListener('cm-synced', load); window.addEventListener('cm-refreshed', load); return () => { window.removeEventListener('cm-synced', load); window.removeEventListener('cm-refreshed', load); }; }, []);
 
   async function patch(job, body, msg) {
     setBusy(true);

@@ -5,7 +5,7 @@ import { Card, Btn, Empty, SkeletonPage } from '../components/UI';
 import {
   Bot, Play, CheckCircle2, XCircle, AlertTriangle, MinusCircle,
   RefreshCw, Clock, ShieldCheck, Database, Image as ImageIcon, Plug, ListChecks,
-  Briefcase, ShieldAlert, Smartphone, Sparkles, Download, Wrench, MoonStar,
+  Briefcase, ShieldAlert, Smartphone, Sparkles, Download, Wrench, MoonStar, Globe,
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 
@@ -66,11 +66,13 @@ export default function SystemCheck() {
       api.get('/diagnostics/latest').then(r => setReport(r.data)).catch(() => {}),
       api.get('/diagnostics/history', { params: { limit: 120 } }).then(r => setHist(r.data || [])).catch(() => {}),
       loadMaint(),
+      api.get('/diagnostics/app-versions').then(r => setVersions(r.data)).catch(() => {}),
     ]).finally(() => setLoading(false));
   }, []);
 
   // Nightly maintenance window: who may keep working while the maintenance screen is up.
   const [maint, setMaint] = useState(null);
+  const [versions, setVersions] = useState(null);
   const [savingAllow, setSavingAllow] = useState(null);
   function loadMaint() { return api.get('/diagnostics/maintenance').then(r => setMaint(r.data)).catch(() => {}); }
   async function toggleAllow(person) {
@@ -144,6 +146,36 @@ export default function SystemCheck() {
           {running ? 'Sweeping…' : 'Run sweep now'}
         </Btn>
       </PageHeader>
+
+      {/* Which build of the app each person's phone is running */}
+      {versions && versions.staff.length > 0 && (
+        <Card className="p-5 mb-5">
+          <div className="flex items-start gap-3 mb-3">
+            <span className="w-11 h-11 rounded-2xl bg-slate-100 text-slate-500 flex items-center justify-center shrink-0"><Smartphone size={20} /></span>
+            <div className="min-w-0">
+              <h2 className="font-bold text-slate-800">App version on each device</h2>
+              <p className="text-sm text-slate-500">The iPhone app only gets fixes when a new build is installed on the phone. The website always has the latest. Anything marked “Needs update” is still running old code.</p>
+            </div>
+          </div>
+          <div className="divide-y divide-slate-100">
+            {versions.staff.map(p => (
+              <div key={p.id} className="py-2.5 flex flex-wrap items-center gap-x-4 gap-y-1.5">
+                <div className="min-w-0 w-40">
+                  <p className="text-sm font-medium text-slate-800 truncate">{p.name}</p>
+                  <p className="text-xs text-slate-400 capitalize">{p.role === 'leads' ? 'Leads agent' : p.role}</p>
+                </div>
+                {[['app', 'iPhone app', Smartphone], ['web', 'Website', Globe]].map(([k, label, Icon]) => p[k] && (
+                  <div key={k} className="flex items-center gap-2 text-xs">
+                    <Icon size={14} className="text-slate-400 shrink-0" />
+                    <span className="text-slate-600">{label}: {p[k].build ? `version ${when(p[k].build)}` : 'old version'} <span className="text-slate-400">· last used {when(p[k].seen)}</span></span>
+                    <span className={`font-semibold px-2 py-0.5 rounded-full whitespace-nowrap ${p[k].outdated ? 'bg-red-100 text-red-700' : 'bg-emerald-100 text-emerald-700'}`}>{p[k].outdated ? 'Needs update' : 'Up to date'}</span>
+                  </div>
+                ))}
+              </div>
+            ))}
+          </div>
+        </Card>
+      )}
 
       {/* Nightly maintenance window + who may keep working through it */}
       {maint && (

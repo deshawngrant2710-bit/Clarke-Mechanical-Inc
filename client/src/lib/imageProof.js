@@ -45,7 +45,20 @@ export function fileToProof(file) {
         q -= 0.12;
         data = canvas.toDataURL('image/jpeg', q);
       }
-      resolve({ proof: data, proof_type: 'image' });
+      // A small thumbnail travels with the photo, so job screens can show it without
+      // downloading the full picture (much faster on a weak signal).
+      let thumb = null;
+      try {
+        const ts = 360 / Math.max(width, height);
+        const tc = document.createElement('canvas');
+        tc.width = Math.max(1, Math.round(width * Math.min(1, ts))); tc.height = Math.max(1, Math.round(height * Math.min(1, ts)));
+        const tx = tc.getContext('2d');
+        tx.fillStyle = '#fff'; tx.fillRect(0, 0, tc.width, tc.height);
+        tx.drawImage(canvas, 0, 0, tc.width, tc.height);
+        thumb = tc.toDataURL('image/jpeg', 0.6);
+        if (thumb.length > 110000) thumb = null;
+      } catch { thumb = null; }
+      resolve(thumb ? { proof: data, proof_type: 'image', thumb } : { proof: data, proof_type: 'image' });
     };
     img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('Could not read that image')); };
     img.src = url;

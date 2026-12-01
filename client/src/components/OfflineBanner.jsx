@@ -5,16 +5,17 @@ import { WifiOff, RefreshCw, AlertTriangle, UploadCloud, CheckCircle2 } from 'lu
 export default function OfflineBanner() {
   const o = useOffline();
   if (!o) return null;
-  const { online, pending, failed, syncing } = o;
+  const { online, slow, pending, failed, syncing } = o;
   if (online && pending === 0 && failed === 0 && !syncing) return null;
 
   let cls, icon, text, showRetry = false;
   if (!online) {
     cls = 'bg-slate-800 text-white';
     icon = <WifiOff size={14} />;
-    text = pending > 0
-      ? `Offline — ${pending} change${pending === 1 ? '' : 's'} saved on this device`
-      : 'Offline — your work is saved on this device';
+    const lead = slow ? 'Weak signal' : 'No signal';
+    text = syncing ? `${lead} — uploading ${pending || ''} in the background…`.replace('  ', ' ')
+      : pending > 0 ? `${lead} — ${pending} change${pending === 1 ? '' : 's'} saved on this device, will upload by itself`
+        : `${lead} — keep working, everything is saved on this device`;
   } else if (syncing) {
     cls = 'bg-blue-600 text-white';
     icon = <UploadCloud size={14} className="animate-pulse" />;
