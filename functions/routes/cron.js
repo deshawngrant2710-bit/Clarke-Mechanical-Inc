@@ -3,11 +3,10 @@
 // day. Example:
 //   https://YOUR-API/api/cron/appointment-reminders?key=YOUR_CRON_KEY
 const express = require('express');
+const { todayNY, isoNY } = require('../lib/dates');
 const { v4: uuid } = require('uuid');
 const { list, create, update } = require('../lib/db');
 const { runAppointmentReminders } = require('../lib/reminders');
-const gmail = require('../lib/gmail');
-const { extractInvoice } = require('../lib/invoiceExtract');
 let notify; try { ({ notify } = require('../lib/notify')); } catch { notify = async () => {}; }
 
 const router = express.Router();
@@ -64,7 +63,7 @@ async function subscriptionReview(req, res) {
       title: 'Review subscription prices',
       notes: `Weekly check: confirm each subscription is still billed at the right amount (they change month to month) and update any that moved in Financial Reports.\n\n${listStr}`,
       assigned_to: null, customer_id: null, customer_name: null, job_id: null, job_title: null,
-      invoice_id: null, due_date: now.toISOString().slice(0, 10), remind_at: null,
+      invoice_id: null, due_date: isoNY(now), remind_at: null,
       priority: 'normal', recurrence: 'none', comments: [], status: 'open',
       created_by: 'Automated', created_at: new Date().toISOString(), completed_at: null,
       source: 'subscription_review',
@@ -80,74 +79,18 @@ async function subscriptionReview(req, res) {
 router.get('/subscription-review', subscriptionReview);
 router.post('/subscription-review', subscriptionReview);
 
-// GET or POST /api/cron/vendor-invoices — scan Gmail for recent emails from known
-// vendors, pull the PDF invoice, AI-extract the details, and file each as a
-// pending-review vendor bill. Point a scheduler at this every ~2 hours.
+// GET or POST /api/cron/vendor-invoices — check the office inbox for supplier
+// invoices, statements, estimates and receipts (see lib/vendorEmail.js). The server
+// also does this by itself; this endpoint is for an outside scheduler, if one is used.
+//   ?days=60 looks further back · ?max=30 reads more emails in one go
 async function vendorInvoices(req, res) {
   try {
-    const conn = await gmail.getConn();
-    if (!conn) return res.json({ ok: true, skipped: 'gmail_not_connected' });
-
-    const vendors = await list('vendors');
-    // Match on any of a vendor's sender emails AND optional domains, so invoices
-    // from different people at the same vendor (AR, Tessa, Jerome…) all map to it.
-    const emailMap = new Map(); const domainMap = new Map();
-    const lc = (s) => String(s || '').toLowerCase().trim();
-    for (const v of vendors) {
-      [v.email, ...String(v.invoice_emails || '').split(/[,;\s]+/)].map(lc).filter(Boolean).forEach(e => emailMap.set(e, v));
-      String(v.invoice_domains || '').split(/[,;\s]+/).map(e => lc(e).replace(/^@/, '')).filter(Boolean).forEach(d => domainMap.set(d, v));
-    }
-    if (emailMap.size === 0 && domainMap.size === 0) return res.json({ ok: true, skipped: 'no_vendor_emails' });
-
-    const token = await gmail.getAccessToken();
-    // Normal runs look back 3 days; pass ?days=60 once for a catch-up of older
-    // invoices already in the inbox. ?max raises how many messages are scanned.
-    const days = Math.min(Math.max(Number(req.query.days) || 3, 1), 180);
-    const max = Math.min(Math.max(Number(req.query.max) || 25, 1), 100);
-    const terms = [...emailMap.keys(), ...domainMap.keys()].slice(0, 40).map(x => `from:${x}`).join(' OR ');
-    const q = `has:attachment newer_than:${days}d (${terms})`;
-    const msgs = await gmail.listMessages(token, q, max);
-
-    const existing = await list('vendor_bills');
-    const seen = new Set(existing.map(b => b.email_message_id).filter(Boolean));
-
-    let imported = 0;
-    for (const { id } of msgs) {
-      if (seen.has(id)) continue;
-      try {
-        const msg = await gmail.getMessage(token, id);
-        const { fromEmail, subject, pdfs } = gmail.parseHeadersAndParts(msg);
-        const vendor = emailMap.get(fromEmail) || domainMap.get(fromEmail.split('@')[1] || '');
-        if (!vendor || !pdfs.length) continue;
-
-        const pdf = pdfs[0];
-        const b64 = await gmail.getAttachment(token, id, pdf.attachmentId);
-        let data = {};
-        try { data = await extractInvoice(b64); } catch (e) { console.error('[cron] extract:', e.message); }
-
-        const tooBig = (b64.length * 0.75) > 6 * 1024 * 1024; // skip storing very large PDFs
-        await create('vendor_bills', uuid(), {
-          vendor_id: vendor.id, vendor_name: vendor.name,
-          invoice_number: data.invoice_number || null,
-          amount: Number(data.amount) || 0,
-          bill_date: data.bill_date || new Date().toISOString().slice(0, 10),
-          due_date: data.due_date || null,
-          line_items: data.line_items || [],
-          notes: `Auto-imported from email: "${(subject || '').slice(0, 120)}"`,
-          status: 'pending_review', source: 'email',
-          email_message_id: id, email_from: fromEmail, email_subject: subject || null,
-          attachment: tooBig ? { filename: pdf.filename, mimeType: 'application/pdf', data: null } : { filename: pdf.filename, mimeType: 'application/pdf', data: b64 },
-          created_by: 'Email import', created_at: new Date().toISOString(),
-        });
-        seen.add(id); imported++;
-      } catch (e) { console.error('[cron] vendor-invoice msg failed:', e.message); }
-    }
-
-    try { await update('gmail_connection', 'default', { last_check: new Date().toISOString() }); } catch {}
-    if (imported > 0) {
-      await notify({ type: 'payment', title: 'New vendor invoice' + (imported > 1 ? 's' : '') + ' to review', body: `${imported} invoice${imported > 1 ? 's' : ''} captured from email — review and approve in Vendor Bills.`, link: '/vendor-bills', roles: ['admin', 'office'] });
-    }
-    res.json({ ok: true, scanned: msgs.length, imported });
+    const days = req.query.days ? Math.min(Math.max(Number(req.query.days) || 3, 1), 60) : null;
+    const max = Math.min(Math.max(Number(req.query.max) || 20, 1), 40);
+    const r = await require('../lib/vendorEmail').scan({ days, max, trigger: 'cron' });
+    if (!r.connected) return res.json({ ok: true, skipped: 'gmail_not_connected' });
+    if (!r.ok) return res.status(502).json({ ok: false, error: r.error, needs_reconnect: r.needs_reconnect });
+    res.json(r);
   } catch (e) {
     console.error('[cron] vendor-invoices failed:', e.message);
     res.status(500).json({ error: 'Vendor invoice scan failed', detail: e.message });

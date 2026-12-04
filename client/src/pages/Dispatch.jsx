@@ -6,6 +6,7 @@ import { Badge, Spinner } from '../components/UI';
 import MobileDispatch from '../components/MobileDispatch';
 import { LayoutList } from 'lucide-react';
 import toast from 'react-hot-toast';
+import { todayLocal } from '../lib/dates';
 
 const COLUMNS = [
   { id: 'pending', label: 'Pending' },
@@ -23,7 +24,7 @@ export default function Dispatch() {
   const [employees, setEmployees] = useState([]);
   const [loading, setLoading] = useState(true);
   const [dragId, setDragId] = useState(null);
-  const today = new Date().toISOString().slice(0, 10);
+  const today = todayLocal();
 
   function load() {
     Promise.all([

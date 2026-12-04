@@ -36,8 +36,7 @@ router.get('/callback', async (req, res) => {
 router.use(authMiddleware, requireRole('admin'));
 
 router.get('/status', async (req, res) => {
-  const conn = await gmail.getConn();
-  res.json({ configured: gmail.configured(), connected: !!conn, email: conn?.email || null, connected_at: conn?.connected_at || null });
+  res.json(await require('../lib/vendorEmail').status());
 });
 
 // GET /api/gmail/connect — returns the Google authorization URL to open.

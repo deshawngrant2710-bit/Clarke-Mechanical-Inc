@@ -3,6 +3,7 @@
 // jobs scheduled on the target day (defaults to tomorrow). Idempotent: skips jobs
 // already reminded (reminder_sent_at). `force` re-sends even if already reminded.
 const { list, getById, update } = require('./db');
+const { todayNY, isoNY } = require('./dates');
 const { render, sendMail } = require('./email');
 const { notifyCustomerBySms } = require('./sms');
 const settings = require('./settings');
@@ -19,7 +20,7 @@ async function runAppointmentReminders({ date, force = false } = {}) {
   let target = (date || '').trim();
   if (!target) {
     const d = new Date(); d.setDate(d.getDate() + 1);
-    target = d.toISOString().slice(0, 10);
+    target = isoNY(d);
   }
   const jobs = await list('jobs');
   const due = jobs.filter(j =>

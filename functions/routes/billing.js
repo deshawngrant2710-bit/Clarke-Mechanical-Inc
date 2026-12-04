@@ -1,4 +1,5 @@
 const express = require('express');
+const { todayNY, isoNY } = require('../lib/dates');
 const { v4: uuid } = require('uuid');
 const { db, list, getById, create, update, remove, findWhere, nameMap } = require('../lib/db');
 const { authMiddleware, requireRole } = require('../middleware/auth');
@@ -430,7 +431,7 @@ router.get('/config', async (req, res) => {
 
 // POST /billing/invoices/remind-overdue — email every overdue customer at once.
 router.post('/invoices/remind-overdue', async (req, res) => {
-  const today = new Date().toISOString().slice(0, 10);
+  const today = todayNY();
   const invoices = await list('invoices');
   const overdue = invoices.filter(i => !['paid', 'cancelled'].includes(i.status) && i.due_date && i.due_date < today);
   let sent = 0;

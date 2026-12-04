@@ -2,10 +2,11 @@ import { useEffect, useState } from 'react';
 import api from '../api/client';
 import { Card, CardHeader, Btn, Modal, Input, Select, Empty, Spinner } from './UI';
 import { RefreshCw, Plus, Pencil, Trash2 } from 'lucide-react';
+import { todayLocal } from '../lib/dates';
 
 const money = (v) => `$${Number(v || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const monthlyOf = (s) => { const a = Number(s.amount) || 0; return s.frequency === 'yearly' ? a / 12 : a; };
-const today = () => new Date().toISOString().slice(0, 10);
+const today = () => todayLocal();
 const blank = () => ({ name: '', amount: '', frequency: 'monthly', category: 'Software & subscriptions', notes: '', start_date: today() });
 
 // Recurring subscriptions the business pays (software, tools, recurring fees).

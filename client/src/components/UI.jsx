@@ -393,7 +393,8 @@ export function StatCard({ label, value, icon, color = 'blue', sub, trend, prefi
         <p className="text-sm text-slate-500 font-medium">{label}</p>
         <div className={`p-2 rounded-xl ${c.bg} ${c.text}`}>{icon}</div>
       </div>
-      <p className="relative text-[26px] font-bold text-slate-800 leading-none tracking-tight">
+      {/* Scales with the screen and never breaks mid-number ("$32,029.6 / 5"). */}
+      <p className="relative font-bold text-slate-800 leading-none tracking-tight whitespace-nowrap" style={{ fontSize: 'clamp(16px, 5vw, 26px)' }}>
         {isNumeric ? <AnimatedNumber value={typeof value === 'string' ? Number(value.replace(/,/g, '')) : value} prefix={prefix} decimals={decimals} /> : value}
       </p>
       <div className="relative flex items-center gap-2 mt-2">

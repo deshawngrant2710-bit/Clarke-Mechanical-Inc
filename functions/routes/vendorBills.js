@@ -2,6 +2,7 @@
 // manual + status tracking; Phase 2 adds auto-import from email (status
 // 'pending_review' until approved).
 const express = require('express');
+const { todayNY, isoNY } = require('../lib/dates');
 const { v4: uuid } = require('uuid');
 const { list, getById, create, update, remove } = require('../lib/db');
 const { authMiddleware, requireRole } = require('../middleware/auth');
@@ -12,7 +13,7 @@ const router = express.Router();
 router.use(authMiddleware, requireRole('admin', 'office'));
 
 const round2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
-const today = () => new Date().toISOString().slice(0, 10);
+const today = () => todayNY();
 const OWED = ['open', 'pending_review']; // counts as outstanding
 // Estimates (quotes) and statements are NOT money owed — they're separate
 // documents, so they never count toward A/P totals or the P&L.
@@ -51,6 +52,40 @@ router.get('/summary', async (req, res) => {
     to_review: bills.filter(b => b.status === 'pending_review').length,
     open_count: owed.length,
   });
+});
+
+// ---- supplier email import -----------------------------------------------------
+// GET /api/vendor-bills/email-status — is the inbox connected, when was it last
+// checked, and did the last check work? (Office can see this; only admins connect.)
+router.get('/email-status', async (req, res) => {
+  try { res.json(await require('../lib/vendorEmail').status()); } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+// POST /api/vendor-bills/scan-email { auto?: true } — check the inbox now. With
+// auto:true (sent when the page opens) it only runs if the last check is 20+ min old.
+router.post('/scan-email', async (req, res) => {
+  try {
+    const r = await require('../lib/vendorEmail').scan({ max: 8, minGapMs: req.body?.auto ? 20 * 60 * 1000 : 0, trigger: req.body?.auto ? 'page' : 'button' });
+    res.json(r);
+  } catch (e) { console.error('[vendor-bills] scan-email:', e.message); res.status(500).json({ ok: false, error: 'The inbox check could not finish' }); }
+});
+
+// GET /api/vendor-bills/email-log — the emails the import has handled and what it did
+// with each (filed / skipped and why), newest first.
+router.get('/email-log', async (req, res) => {
+  try {
+    const rows = (await list('vendor_email_seen')).sort((a, b) => (b.at || '').localeCompare(a.at || '')).slice(0, 80);
+    res.json(rows.map(r => ({ id: r.id, from: r.from_name || r.from, from_email: r.from, subject: r.subject, email_date: r.email_date, result: r.result, reason: r.reason, at: r.at, filed: (r.bill_ids || []).length })));
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+// POST /api/vendor-bills/email-log/:id/import — "this one IS a bill": file a skipped email anyway.
+router.post('/email-log/:id/import', async (req, res) => {
+  try {
+    const r = await require('../lib/vendorEmail').importAnyway(req.params.id);
+    if (!r.bills.length) return res.status(422).json({ error: `Nothing could be filed from that email (${r.reason || 'no PDF or amount found'})` });
+    res.json({ ok: true, ...r });
+  } catch (e) { res.status(500).json({ error: /not connected|invalid_grant|expired/i.test(e.message) ? 'The inbox needs to be reconnected first' : 'Could not file that email' }); }
 });
 
 // POST /api/vendor-bills/upload — upload an invoice PDF; AI extracts the details

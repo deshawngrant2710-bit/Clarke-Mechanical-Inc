@@ -8,6 +8,7 @@ import * as XLSX from 'xlsx';
 import { labelFor } from '../lib/points';
 import { useAuth } from '../context/AuthContext';
 import toast from 'react-hot-toast';
+import { localISO } from '../lib/dates';
 
 // Map a spreadsheet row (any header names) to lead fields, case-insensitively.
 function mapRow(row) {
@@ -103,7 +104,7 @@ export default function Pipeline() {
 
   // Quick "left a voicemail" — logs it and sets a follow-up for tomorrow.
   async function markVoicemail(lead) {
-    const tomorrow = new Date(Date.now() + 86400000).toISOString().slice(0, 10);
+    const tomorrow = localISO(new Date(Date.now() + 86400000));
     try {
       const { data } = await api.post(`/leads/${lead.id}/log`, { outcome: 'Left voicemail', next_follow_up: tomorrow, stage: 'voicemail' });
       setLeads(ls => ls.map(l => (l.id === lead.id ? data : l)));
@@ -398,7 +399,7 @@ function LeadModal({ lead, advanceStage, onClose, onDone, navigate }) {
   }
 
   async function quickVoicemail() {
-    const tomorrow = new Date(Date.now() + 86400000).toISOString().slice(0, 10);
+    const tomorrow = localISO(new Date(Date.now() + 86400000));
     try {
       const { data } = await api.post(`/leads/${lead.id}/log`, { outcome: 'Left voicemail', next_follow_up: tomorrow, stage: 'voicemail' });
       setForm(data); toast.success('Voicemail logged — moved to Voicemail');

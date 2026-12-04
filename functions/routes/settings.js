@@ -1,4 +1,5 @@
 const express = require('express');
+const { todayNY, isoNY } = require('../lib/dates');
 const { authMiddleware, adminOnly } = require('../middleware/auth');
 const settings = require('../lib/settings');
 const { sendMail, render, resetTransport } = require('../lib/email');
@@ -54,8 +55,8 @@ const SAMPLE_ITEMS = [
   { description: 'Compressor capacitor (45/5 MFD)', quantity: 2, unit_price: 65, total: 130 },
   { description: 'Labor - condenser fan motor replacement', quantity: 3, unit_price: 110, total: 330 },
 ];
-const today = () => new Date().toISOString().slice(0, 10);
-const addDays = (n) => { const d = new Date(); d.setDate(d.getDate() + n); return d.toISOString().slice(0, 10); };
+const today = () => todayNY();
+const addDays = (n) => { const d = new Date(); d.setDate(d.getDate() + n); return isoNY(d); };
 
 router.post('/test-document', async (req, res) => {
   const type = String(req.body.type || 'invoice');

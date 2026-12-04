@@ -8,10 +8,11 @@ import {
 } from '../components/UI';
 import { Wallet, DollarSign, Settings2, ShieldAlert } from 'lucide-react';
 import toast from 'react-hot-toast';
+import { todayLocal } from '../lib/dates';
 
 const money = (n) => `$${(Number(n) || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const firstOfMonth = () => { const d = new Date(); return new Date(d.getFullYear(), d.getMonth(), 1).toISOString().slice(0, 10); };
-const today = () => new Date().toISOString().slice(0, 10);
+const today = () => todayLocal();
 const FREQ_LABEL = { none: '—', daily: '/day', weekly: '/week', biweekly: '/2 wks', monthly: '/month' };
 
 export default function Payroll() {

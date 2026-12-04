@@ -1,6 +1,7 @@
 // Business expenses the office logs manually (fuel, rent, tools, insurance, etc.).
 // These feed the Profit & Loss report alongside purchase orders and payroll.
 const express = require('express');
+const { todayNY, isoNY } = require('../lib/dates');
 const { v4: uuid } = require('uuid');
 const { list, getById, create, update, remove } = require('../lib/db');
 const { authMiddleware, requireRole } = require('../middleware/auth');
@@ -16,7 +17,7 @@ const CATEGORIES = [
 
 function clean(b) {
   return {
-    date: b.date || new Date().toISOString().slice(0, 10),
+    date: b.date || todayNY(),
     category: (b.category || 'Other').trim(),
     vendor: (b.vendor || '').trim() || null,
     description: (b.description || '').trim() || null,

@@ -19,6 +19,7 @@
 // ---------------------------------------------------------------------------
 import axios from 'axios';
 import { idbGet, idbAll, idbDel, idbSet, idbPutStrict } from './idb';
+import { localISO } from './dates';
 
 const DEVICE_KEY = 'cm_device_id';
 function deviceId() {
@@ -139,7 +140,7 @@ function isQueueable(cfg) {
   if (isCreate(cfg)) return true;
   if (m === 'put' && /^\/jobs\/[^/]+$/.test(url)) {
     // only field edits offline — never scheduling / customer / assignment changes
-    const allowed = ['status', 'notes', 'description', 'work_started_at', 'work_ended_at', 'clock_location'];
+    const allowed = ['status', 'notes', 'description', 'work_started_at', 'work_ended_at', 'clock_location', 'work_order'];
     const body = bodyOf(cfg.data);
     const keys = body && typeof body === 'object' ? Object.keys(body) : [];
     return keys.length > 0 && keys.every(k => allowed.includes(k));
@@ -490,7 +491,7 @@ export async function warmCache() {
     const me = currentTech();
     const list = (await idbGet('cache', '/jobs'))?.data || [];
     // Today and the next two days, so tomorrow's first job opens fully in a basement too.
-    const day = (n) => { const d = new Date(); d.setDate(d.getDate() + n); return d.toISOString().slice(0, 10); };
+    const day = (n) => { const d = new Date(); d.setDate(d.getDate() + n); return localISO(d); };
     const from = day(-1), to = day(2);
     const mine = list.filter(j => (j.technician_id === me || (j.additional_technician_ids || []).includes(me))
       && !['completed', 'cancelled'].includes(j.status) && j.scheduled_date >= from && j.scheduled_date <= to).slice(0, 12);

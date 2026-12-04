@@ -15,7 +15,9 @@ import SignaturePad from '../components/SignaturePad';
 import { printHtml } from '../lib/printDoc';
 import { discardItem } from '../lib/offlineSync';
 import { getLocation } from '../lib/geo';
+import { prettyDate, prettyTime } from '../lib/dates';
 import WorkDonePhoto from '../components/WorkDonePhoto';
+import { localISO } from '../lib/dates';
 
 const JOB_TYPES = ['AC Repair', 'AC Installation', 'Heating Repair', 'Heating Installation', 'Maintenance', 'Inspection', 'Ductwork', 'Ventilation', 'Emergency', 'Other'];
 const TIMELINE = ['pending', 'scheduled', 'in-progress', 'awaiting-signoff', 'completed'];
@@ -334,7 +336,7 @@ export default function JobDetail() {
     const months = parseInt(window.prompt('Schedule a follow-up visit in how many months?', '6'), 10);
     if (!months || months < 1) return;
     const d = new Date(); d.setMonth(d.getMonth() + months);
-    const scheduled_date = d.toISOString().slice(0, 10);
+    const scheduled_date = localISO(d);
     try {
       const { data } = await api.post('/jobs', {
         title: job.title, description: job.description, customer_id: job.customer_id, technician_id: job.technician_id,
@@ -353,16 +355,42 @@ export default function JobDetail() {
     const web = e(biz.business_website || 'clarkemechanicalinc.org');
     const addr = e(biz.business_address || '');
     const jtype = (job.job_type || '').toLowerCase();
-    const cb = (label, checked) => `<span class="cb">${checked ? '☑' : '☐'} ${e(label)}</span>`;
-    const checks = (arr) => `<div class="checks">${arr.map(l => cb(l, jtype && l.toLowerCase().split(' ').some(w => w.length > 3 && jtype.includes(w)))).join('')}</div>`;
-    const blankChecks = (arr) => `<div class="checks">${arr.map(l => cb(l, false)).join('')}</div>`;
-    const fld = (label, val, w = '1fr') => `<div class="fld" style="grid-column:span 1"><span class="lb">${e(label)}</span><span class="vl">${val ? e(val) : ''}</span></div>`;
-    const readingRow = (m) => `<tr><td>${e(m)}</td><td></td><td></td></tr>`;
-    const billRow = (d, bold) => `<tr><td class="${bold ? 'b' : ''}">${e(d)}</td><td class="amt ${bold ? 'b' : ''}"></td></tr>`;
-    const partRows = (job.parts || []).length
-      ? (job.parts || []).map(p => `<tr><td class="c">${e(String(p.quantity ?? ''))}</td><td>${e(p.name)}</td><td></td></tr>`).join('')
-      : `<tr><td class="c"></td><td></td><td></td></tr><tr><td class="c"></td><td></td><td></td></tr>`;
-    const extraPartRows = Array(Math.max(0, 4 - (job.parts || []).length)).fill('<tr><td class="c"></td><td></td><td></td></tr>').join('');
+    // The work order is a live form: every box can be tapped and every line typed on.
+    // What's entered is saved on the job (job.work_order), so it's still there next
+    // time it's opened — on any device — and it prints exactly as filled in.
+    const wo = (job.work_order && typeof job.work_order === 'object') ? job.work_order : {};
+    const has = (k) => Object.prototype.hasOwnProperty.call(wo, k);
+    const slug = (t) => String(t).toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 48);
+    const cb = (group, label, auto = false) => {
+      const k = `c_${group}_${slug(label)}`;
+      const on = has(k) ? !!wo[k] : !!auto;
+      return `<span class="cb" role="checkbox" tabindex="0" aria-checked="${on}" data-k="${k}"><i>${on ? '☑' : '☐'}</i> ${e(label)}</span>`;
+    };
+    const guess = (l) => !!jtype && l.toLowerCase().split(' ').some(w => w.length > 3 && jtype.includes(w));
+    const checks = (arr) => `<div class="checks">${arr.map(l => cb('svc', l, guess(l))).join('')}</div>`;
+    const blankChecks = (arr, group) => `<div class="checks">${arr.map(l => cb(group || slug(arr[0]), l)).join('')}</div>`;
+    const fld = (label, val) => {
+      const k = `f_${slug(label)}`;
+      return `<label class="fld"><span class="lb">${e(label)}</span><input class="vl" data-k="${k}" value="${e(has(k) ? wo[k] : (val || ''))}" autocomplete="off" autocapitalize="sentences"></label>`;
+    };
+    const box = (name, def = '', style = '') => {
+      const k = `t_${name}`;
+      return `<div class="box" contenteditable="true" role="textbox" aria-multiline="true" data-k="${k}"${style ? ` style="${style}"` : ''}>${e(has(k) ? wo[k] : (def || '')).replace(/\n/g, '<br>')}</div>`;
+    };
+    const cell = (name, def = '', cls = '') => {
+      const k = `t_${name}`;
+      return `<td${cls ? ` class="${cls}"` : ''} contenteditable="true" data-k="${k}">${e(has(k) ? wo[k] : (def ?? ''))}</td>`;
+    };
+    const line = (name, def = '') => {
+      const k = `f_${name}`;
+      return `<input class="vl sig" data-k="${k}" value="${e(has(k) ? wo[k] : (def || ''))}" autocomplete="off">`;
+    };
+    const readingRow = (m) => `<tr><td>${e(m)}</td>${cell(`rd_${slug(m)}_before`)}${cell(`rd_${slug(m)}_after`)}</tr>`;
+    const billRow = (d, bold) => `<tr><td class="${bold ? 'b' : ''}">${e(d)}</td>${cell(`bill_${slug(d)}`, '', `amt${bold ? ' b' : ''}`)}</tr>`;
+    const jobParts = job.parts || [];
+    const partRow = (i, p) => `<tr>${cell(`part_${i}_qty`, p ? String(p.quantity ?? '') : '', 'c')}${cell(`part_${i}_desc`, p ? p.name : '')}${cell(`part_${i}_model`)}</tr>`;
+    const partRows = Array.from({ length: Math.max(4, jobParts.length + 1) }, (_, i) => partRow(i, jobParts[i])).join('');
+    const extraPartRows = '';
 
     const SERVICE_TYPES = ['Service / Diagnostic', 'Preventive Maintenance', 'Emergency', 'Repair / Parts', 'Start-Up / Commissioning', 'Inspection / Combustion', 'No Heat / No Hot Water', 'Installation / Replacement', 'Warranty / Callback'];
     const EQUIP = ['Gas Boiler', 'Oil Boiler', 'Steam Boiler', 'Hot Water Boiler', 'Scotch Marine / Firetube', 'Gas / Oil Furnace', 'Rooftop Unit (RTU)', 'Central AC / Heat Pump', 'Water Heater', 'Industrial Gas Burner', 'Industrial Oil Burner', 'Dual-Fuel Burner'];
@@ -396,9 +424,12 @@ export default function JobDetail() {
     .grid.two{grid-template-columns:1fr 1fr}
     .fld{display:flex;flex-direction:column;border-bottom:1px solid #c7d2e3;padding-bottom:1px;min-height:26px}
     .fld .lb{font-size:8px;color:#6a7a94;text-transform:uppercase;letter-spacing:.3px}
-    .fld .vl{font-size:11px;color:#15233b;font-weight:600;min-height:14px;padding-top:1px}
+    .fld .vl,input.vl{font-size:11px;color:#15233b;font-weight:600;min-height:14px;padding:1px 0 0;border:0;background:transparent;width:100%;font-family:inherit;outline:none;border-radius:0}
+    input.sig{display:block;height:24px;margin-top:6px}
     .checks{display:grid;grid-template-columns:1fr 1fr 1fr;gap:3px 12px;font-size:10px;margin-top:2px}
     .cb{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+    .cb i{font-style:normal}
+    .box,td[contenteditable]{outline:none;white-space:pre-wrap;word-break:break-word}
     .box{border:1px solid #c7d2e3;border-radius:5px;min-height:34px;padding:5px 7px;margin-top:3px}
     .lbl{font-size:8px;color:#6a7a94;text-transform:uppercase;letter-spacing:.3px;margin-top:8px;margin-bottom:1px;display:block}
     table{width:100%;border-collapse:collapse;margin-top:3px}
@@ -408,11 +439,44 @@ export default function JobDetail() {
     .reads td:nth-child(2),.reads td:nth-child(3){text-align:center;width:120px}
     .page{page-break-before:always}
     .sign{display:grid;grid-template-columns:1fr 1fr;gap:26px;margin-top:10px}
-    .sigline{border-top:1px solid #15233b;margin-top:26px;padding-top:4px;font-size:8.5px;color:#6a7a94}
+    .sigline{border-top:1px solid #15233b;margin-top:2px;padding-top:4px;font-size:8.5px;color:#6a7a94}
     .cert{font-size:8.5px;color:#41506a;border:1px solid #c7d2e3;border-radius:5px;padding:6px 8px;background:#fafcff}
     .foot{margin-top:14px;text-align:center;font-size:9px;letter-spacing:3px;color:#6a7a94;border-top:1px solid #c7d2e3;padding-top:6px}
     .small{font-size:8.5px;color:#6a7a94}
+    .tip{display:none}
+    /* On screen it's a form you fill in; on paper it's the clean work order. */
+    @media screen{
+      body{padding:0 14px 90px;max-width:900px;margin:0 auto;background:#fff}
+      .tip{display:flex;gap:8px;align-items:center;justify-content:space-between;position:sticky;top:0;z-index:5;background:#eaf2ff;border-bottom:1px solid #c7d9f7;color:#0d3c82;margin:0 -14px 12px;padding:9px 14px;font-size:12.5px;font-weight:600}
+      .tip #wo-status{font-weight:700;white-space:nowrap}
+      .cb{cursor:pointer;padding:5px 5px;border-radius:6px;user-select:none;-webkit-user-select:none}
+      .cb i{font-size:1.3em;margin-right:2px;vertical-align:-1px}
+      .cb[aria-checked="true"]{background:#e3eeff;font-weight:700;color:#0d3c82}
+      .cb:focus-visible,input.vl:focus,.box:focus,td[contenteditable]:focus{outline:2px solid #2563eb;outline-offset:1px;background:#f4f8ff}
+      .fld{cursor:text}
+      .box:empty::before,td[contenteditable]:empty::before{content:'Tap to type';color:#b6c2d6;font-weight:400}
+      td[contenteditable]:empty::before{content:''}
+      .page{display:none}
+    }
+    @media screen and (max-width:700px){
+      body{font-size:14px}
+      .hdr{flex-direction:column;gap:8px} .co{text-align:left;font-size:12px}
+      .title h1{font-size:14px;letter-spacing:1px}
+      h2{font-size:12px;padding:7px 9px;margin-top:16px}
+      .grid,.grid.two{grid-template-columns:1fr;gap:10px}
+      .fld .lb,.lbl{font-size:10.5px}
+      input.vl{font-size:16px;min-height:34px}
+      .checks{grid-template-columns:1fr 1fr;gap:4px 8px;font-size:14px}
+      .cb{white-space:normal;padding:9px 6px;min-height:42px;display:flex;align-items:center;gap:4px}
+      .box{min-height:64px;font-size:16px;padding:9px 10px}
+      th{font-size:10px} td{font-size:15px;height:40px;padding:8px 7px}
+      td.c{width:52px} td.amt{width:104px} .reads td:nth-child(2),.reads td:nth-child(3){width:78px}
+      .sign{grid-template-columns:1fr;gap:6px} input.sig{height:38px}
+      .cert,.sigline{font-size:11px}
+    }
+    @media print{ .tip{display:none!important} }
     </style></head><body>
+    <div class="tip"><span>Tap a box to check it · tap any line to type</span><span id="wo-status">Saves automatically</span></div>
 
     <div class="hdr">
       <div class="brand">${logo}</div>
@@ -422,16 +486,16 @@ export default function JobDetail() {
 
     <h2>1 · Customer &amp; Job Information</h2>
     <div class="grid">
-      ${fld('Customer / Company', job.customer_name)}${fld('Contact Person', job.customer_name)}${fld('Phone', job.customer_phone || bizPhone === job.customer_phone ? job.customer_phone : job.customer_phone)}
+      ${fld('Customer / Company', job.customer_name)}${fld('Contact Person', job.customer_name)}${fld('Phone', job.customer_phone)}
       ${fld('Service Address', job.address)}${fld('Email', job.customer_email)}${fld('PO No.', '')}
-      ${fld('Date', [job.scheduled_date].filter(Boolean).join(' '))}${fld('Arrival Time', job.scheduled_time || '')}${fld('Departure Time', '')}
+      ${fld('Date', prettyDate(job.scheduled_date))}${fld('Arrival Time', prettyTime(job.scheduled_time))}${fld('Departure Time', '')}
       ${fld('Technician(s)', job.technician_name)}${fld('Contract No.', '')}${fld('Job Type', job.job_type)}
     </div>
     <span class="lbl">Service Type</span>${checks(SERVICE_TYPES)}
 
     <h2>2 · Property &amp; System Classification</h2>
-    <span class="lbl">Property Type</span>${blankChecks(['Residential', 'Commercial', 'Industrial'])}
-    <span class="lbl">Equipment Type</span>${blankChecks(EQUIP)}
+    <span class="lbl">Property Type</span>${blankChecks(['Residential', 'Commercial', 'Industrial'], 'prop')}
+    <span class="lbl">Equipment Type</span>${blankChecks(EQUIP, 'equip')}
     <div class="grid" style="margin-top:7px">${fld('Other Equipment', '')}${fld('Equipment Location', '')}${fld('No. of Units', '')}</div>
 
     <div class="page"></div>
@@ -439,52 +503,82 @@ export default function JobDetail() {
     <div class="grid">${fld('Manufacturer', '')}${fld('Model', '')}${fld('Serial No.', '')}${fld('Boiler / Furnace / Burner Size', '')}${fld('Fuel Type', '')}${fld('Primary Control', '')}${fld('Burner Mfr / Model', '')}${fld('Flame Safeguard / Control', '')}${fld('Operating Hours / Cycles', '')}</div>
 
     <h2>4 · Customer Reported Problem</h2>
-    <span class="lbl">Reason for Service / Customer Complaint</span><div class="box">${e(job.description || '')}</div>
-    <span class="lbl">Condition Upon Arrival</span>${blankChecks(ARRIVAL)}
+    <span class="lbl">Reason for Service / Customer Complaint</span>${box('complaint', job.description || '')}
+    <span class="lbl">Condition Upon Arrival</span>${blankChecks(ARRIVAL, 'arrival')}
 
-    <h2>5 · Diagnostic Findings</h2>${blankChecks(DIAG)}
-    <span class="lbl">Fault Codes / Diagnostic Readings</span><div class="box"></div>
-    <span class="lbl">Cause of Failure / Technician Findings</span><div class="box"></div>
+    <h2>5 · Diagnostic Findings</h2>${blankChecks(DIAG, 'diag')}
+    <span class="lbl">Fault Codes / Diagnostic Readings</span>${box('fault_codes')}
+    <span class="lbl">Cause of Failure / Technician Findings</span>${box('findings')}
 
-    <h2>6 · Work Performed</h2>${blankChecks(WORK)}
-    <span class="lbl">Detailed Description of Work Completed</span><div class="box" style="min-height:48px"></div>
+    <h2>6 · Work Performed</h2>${blankChecks(WORK, 'work')}
+    <span class="lbl">Detailed Description of Work Completed</span>${box('work_done', '', 'min-height:48px')}
 
     <div class="page"></div>
     <h2>7 · Combustion &amp; Operating Readings</h2>
     <table class="reads"><thead><tr><th>Measurement</th><th style="text-align:center">Before Service</th><th style="text-align:center">After Service</th></tr></thead><tbody>${READINGS.map(readingRow).join('')}</tbody></table>
     <div class="grid two" style="margin-top:7px">${fld('Analyzer Make / Model', '')}${fld('Calibration / Due Date', '')}</div>
-    <span class="lbl">Combustion Test Result</span>${blankChecks(['Acceptable', 'Adjustment Required', 'Not Tested'])}
-    <span class="lbl">Additional Measurements / Notes</span><div class="box"></div>
+    <span class="lbl">Combustion Test Result</span>${blankChecks(['Acceptable', 'Adjustment Required', 'Not Tested'], 'combust')}
+    <span class="lbl">Additional Measurements / Notes</span>${box('measure_notes')}
 
-    <h2>8 · Safety &amp; Operational Checklist</h2>${blankChecks(SAFETY)}
-    <span class="lbl">Outstanding Defects / Safety Concerns</span><div class="box"></div>
+    <h2>8 · Safety &amp; Operational Checklist</h2>${blankChecks(SAFETY, 'safety')}
+    <span class="lbl">Outstanding Defects / Safety Concerns</span>${box('defects')}
 
-    <h2>9 · Final Equipment Status</h2>${blankChecks(FINAL)}
-    <span class="lbl">Status Explanation / Recommended Follow-Up</span><div class="box"></div>
+    <h2>9 · Final Equipment Status</h2>${blankChecks(FINAL, 'final')}
+    <span class="lbl">Status Explanation / Recommended Follow-Up</span>${box('follow_up')}
     <div class="grid" style="margin-top:7px">${fld('Parts Required?', '')}${fld('Return Visit Needed?', '')}${fld('Return Visit Date', '')}</div>
 
     <div class="page"></div>
     <h2>10 · Parts / Materials Installed</h2>
     <table><thead><tr><th class="c" style="text-align:center">Qty</th><th>Part Description</th><th style="width:150px">Part / Model No.</th></tr></thead><tbody>${partRows}${extraPartRows}</tbody></table>
-    <span class="lbl">Additional Labor / Subcontractor Work</span><div class="box"></div>
+    <span class="lbl">Additional Labor / Subcontractor Work</span>${box('extra_labor')}
 
     <h2>11 · Customer Approval &amp; Billing</h2>
     <table><thead><tr><th>Description</th><th class="amt" style="text-align:right">Amount ($)</th></tr></thead><tbody>${BILL.map(b => billRow(b)).join('')}${billRow('Subtotal', true)}${billRow('Applicable Tax', true)}${billRow('TOTAL AMOUNT DUE', true)}</tbody></table>
-    <span class="lbl">Payment Method</span>${blankChecks(['Cash', 'Check', 'Credit Card', 'Invoice / PO'])}
+    <span class="lbl">Payment Method</span>${blankChecks(['Cash', 'Check', 'Credit Card', 'Invoice / PO'], 'pay')}
     <div class="grid two" style="margin-top:7px">${fld('Payment Status', '')}${fld('Customer PO / Invoice Reference', '')}</div>
 
     <h2>12 · Technician Certification</h2>
     <div class="cert">I certify that the work described above was performed to the best of my knowledge and that the recorded readings reflect measurements taken during this visit. Outstanding deficiencies and recommendations have been documented.</div>
-    <div class="sign"><div><div class="vl" style="font-weight:600;min-height:16px">${e(job.technician_name || '')}</div><div class="sigline">Technician name &amp; signature</div></div><div><div class="sigline" style="margin-top:34px">Date</div></div></div>
+    <div class="sign"><div>${line('tech_name', job.technician_name || '')}<div class="sigline">Technician name &amp; signature</div></div><div>${line('tech_date')}<div class="sigline">Date</div></div></div>
 
     <h2>13 · Customer Acknowledgment</h2>
     <div class="cert">I acknowledge the service visit and receipt of the service information. Any work authorization and applicable rights or warranties remain subject to the service agreement and applicable law.</div>
-    <div class="sign"><div><div class="vl" style="min-height:16px">&nbsp;</div><div class="sigline">Customer / authorized representative &amp; signature</div></div><div><div class="sigline" style="margin-top:34px">Title &amp; date</div></div></div>
-    <span class="lbl">Additional Notes</span><div class="box"></div>
+    <div class="sign"><div>${line('cust_name')}<div class="sigline">Customer / authorized representative &amp; signature</div></div><div>${line('cust_title_date')}<div class="sigline">Title &amp; date</div></div></div>
+    <span class="lbl">Additional Notes</span>${box('notes')}
     <div class="foot">CUSTOMER COPY · COMPANY COPY</div>
 
-    <script>window.onload=function(){setTimeout(function(){window.print()},350)}</script></body></html>`;
-    printHtml(html);
+    <script>(function(){
+      var t=null,P=window.parent,dirty=false;
+      function st(x){var n=document.getElementById('wo-status');if(n)n.textContent=x;}
+      function collect(){var o={};document.querySelectorAll('[data-k]').forEach(function(el){var k=el.getAttribute('data-k');
+        if(el.getAttribute('role')==='checkbox')o[k]=el.getAttribute('aria-checked')==='true';
+        else if(el.tagName==='INPUT')o[k]=el.value;
+        else o[k]=(el.innerText||'').replace(/\u00a0/g,' ').replace(/\n+$/,'');});return o;}
+      function send(final){dirty=false;try{P.postMessage({type:'cm-work-order',data:collect(),final:!!final},'*');}catch(e){}}
+      function changed(){dirty=true;st('Saving…');clearTimeout(t);t=setTimeout(send,800);}
+      function toggle(el){var on=el.getAttribute('aria-checked')!=='true';el.setAttribute('aria-checked',on?'true':'false');el.firstElementChild.textContent=on?'☑':'☐';changed();}
+      document.addEventListener('click',function(ev){var el=ev.target.closest&&ev.target.closest('[role=checkbox]');if(el)toggle(el);});
+      document.addEventListener('keydown',function(ev){var el=ev.target.closest&&ev.target.closest('[role=checkbox]');
+        if(el&&(ev.key===' '||ev.key==='Enter')){ev.preventDefault();toggle(el);}
+        if(ev.key==='Enter'&&ev.target.tagName==='TD'){ev.preventDefault();ev.target.blur();}});
+      document.addEventListener('input',changed);
+      document.addEventListener('paste',function(ev){var el=ev.target.closest&&ev.target.closest('[contenteditable]');if(!el)return;ev.preventDefault();
+        var tx=(ev.clipboardData||window.clipboardData).getData('text');document.execCommand('insertText',false,tx);});
+      window.addEventListener('message',function(ev){var d=ev.data||{};if(d.type==='cm-work-order-saved')st(d.text||'Saved');if(d.type==='cm-work-order-flush'&&dirty){clearTimeout(t);send(true);}});
+      window.addEventListener('pagehide',function(){if(dirty)send(true);});
+    })();</script></body></html>`;
+    // Save what's typed/checked onto the job as it changes (works offline too — it's
+    // kept on the device and uploaded when there's signal).
+    const view = printHtml(html, {
+      onMessage: (msg) => {
+        if (!msg || msg.type !== 'cm-work-order' || !msg.data) return;
+        const data = msg.data;
+        setJob(j => (j ? { ...j, work_order: data } : j));
+        api.put(`/jobs/${id}`, { work_order: data })
+          .then(r => view.post({ type: 'cm-work-order-saved', text: r.queued ? 'Saved on this device' : 'Saved ✓' }))
+          .catch(err => view.post({ type: 'cm-work-order-saved', text: err.response?.data?.error ? 'Not saved — ' + err.response.data.error : 'Not saved — try again' }));
+      },
+    });
   }
   async function notify(type, label) {
     setEmailing(type);
@@ -552,6 +646,8 @@ export default function JobDetail() {
                 catch (e) { toast.error(e.response?.data?.error || 'Could not create project'); }
               }}><HardHat size={15} /> Installation project</Btn>
             )}
+            {/* Technicians fill in the work order on site; the office gets the same button below. */}
+            {isTech && <Btn variant="outline" onClick={printWorkOrder}><ClipboardCheck size={15} /> Work Order</Btn>}
             {/* Technician field tools (also shown to admins flagged as technicians) */}
             {canTech && (
               <>
@@ -688,7 +784,7 @@ export default function JobDetail() {
                 </div>
               )}
               {(job.scheduled_date || job.scheduled_time) && (
-                <div className="flex items-center gap-2.5 text-slate-600"><Calendar size={14} className="text-slate-400" />{job.scheduled_date}{job.scheduled_time ? ` at ${job.scheduled_time}` : ''}</div>
+                <div className="flex items-center gap-2.5 text-slate-600"><Calendar size={14} className="text-slate-400" />{prettyDate(job.scheduled_date, { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' })}{job.scheduled_time ? ` at ${prettyTime(job.scheduled_time)}` : ''}</div>
               )}
               {job.booking_window && (
                 <div className="flex items-center gap-2.5 text-slate-500"><Clock size={14} className="text-slate-400" />Booked arrival window: {job.booking_window}</div>
@@ -718,7 +814,7 @@ export default function JobDetail() {
                   ))}
                 </div>
               )}
-              {job.completed_date && <p className="text-emerald-600 text-xs font-medium flex items-center gap-1"><CheckCircle2 size={12} /> Completed {job.completed_date}</p>}
+              {job.completed_date && <p className="text-emerald-600 text-xs font-medium flex items-center gap-1"><CheckCircle2 size={12} /> Completed {prettyDate(job.completed_date)}</p>}
             </div>
           </Card>
 

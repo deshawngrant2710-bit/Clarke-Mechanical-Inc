@@ -13,6 +13,7 @@
 // never emails / texts / pushes anyone, bot jobs never create invoices or points,
 // and bot logins can only change the bot's own data and die at cleanup.
 const jwt = require('jsonwebtoken');
+const { todayNY, isoNY } = require('./dates');
 const { list, getById, findWhere, create, remove } = require('./db');
 const { JWT_SECRET } = require('../middleware/auth');
 const { isBotRecord, BOT_PREFIX } = require('./diagContext');
@@ -26,7 +27,7 @@ const PORT = process.env.PORT || 8080;
 const BASE = `http://127.0.0.1:${PORT}`;
 const TINY_PNG = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
 const sleep = (ms) => new Promise(r => setTimeout(r, ms));
-const today = () => new Date().toISOString().slice(0, 10);
+const today = () => todayNY();
 const ID = (s) => `${BOT_PREFIX}-${s}`;
 
 // While the browser checks are using the world, the server walkthrough waits its turn.

@@ -20,6 +20,14 @@ app.listen(PORT, async () => {
   setTimeout(tick, 15_000);
   setInterval(tick, 60 * 60 * 1000);
 
+  // Supplier emails — check the office inbox for invoices, statements and receipts every
+  // 2 hours while the server is awake (it is also checked when Vendor Bills is opened and
+  // in the nightly check). Self-gated, so overlapping triggers never double up.
+  const emailTick = () => require('./lib/vendorEmail').scan({ max: 15, minGapMs: 90 * 60 * 1000, trigger: 'timer' })
+    .then(r => { if (!r.skipped) console.log('[vendor-email]', JSON.stringify(r)); }).catch(e => console.error('[vendor-email]', e.message));
+  setTimeout(emailTick, 3 * 60_000);
+  setInterval(emailTick, 2 * 60 * 60_000);
+
   // Clarke Mechanical Bot — the full check runs every night at 11 PM Eastern, driven by
   // GitHub Actions (which also wakes this free-tier server). This timer is only a backup
   // for a night GitHub missed; the call self-gates, so ticking often never doubles up.

@@ -16,9 +16,10 @@ import VoidDialog from '../components/VoidDialog';
 import { CalculatorButton } from '../components/Calculator';
 import toast from 'react-hot-toast';
 import { sendEmail } from '../lib/email';
+import { todayLocal } from '../lib/dates';
 
 const emptyItem = () => ({ description: '', note: '', quantity: 1, unit_price: 0 });
-const emptyForm = () => ({ customer_id: '', status: 'draft', issue_date: new Date().toISOString().slice(0, 10), expiry_date: '', items: [emptyItem()], tax_rate: 0.08875, discount_pct: 0, deposit: 0, notes: '' });
+const emptyForm = () => ({ customer_id: '', status: 'draft', issue_date: todayLocal(), expiry_date: '', items: [emptyItem()], tax_rate: 0.08875, discount_pct: 0, deposit: 0, notes: '' });
 const money = (v) => `$${Number(v || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const DRAFT_KEY = 'clarke_draft_estimate';
 const draftHasContent = (f) => !!(f && (f.customer_id
@@ -82,7 +83,7 @@ export default function Quotes() {
     setForm({
       customer_id: q.customer_id || '',
       status: q.status || 'draft',
-      issue_date: q.issue_date || new Date().toISOString().slice(0, 10),
+      issue_date: q.issue_date || todayLocal(),
       expiry_date: q.expiry_date || '',
       items: (q.items && q.items.length ? q.items : [emptyItem()]).map(it => ({
         description: it.description || '', note: it.note || '',

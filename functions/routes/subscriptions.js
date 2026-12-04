@@ -2,6 +2,7 @@
 // These are recurring operating expenses — their monthly cost flows into the
 // Profit & Loss automatically, so they're not entered as one-off expenses too.
 const express = require('express');
+const { todayNY, isoNY } = require('../lib/dates');
 const { v4: uuid } = require('uuid');
 const { list, getById, create, update, remove } = require('../lib/db');
 const { authMiddleware, requireRole } = require('../middleware/auth');
@@ -39,7 +40,7 @@ router.post('/', async (req, res) => {
   const data = clean(req.body);
   if (!data.name) return res.status(400).json({ error: 'Subscription name is required' });
   if (!(data.amount > 0)) return res.status(400).json({ error: 'Enter an amount greater than zero' });
-  if (!data.start_date) data.start_date = new Date().toISOString().slice(0, 10);
+  if (!data.start_date) data.start_date = todayNY();
   const saved = await create('subscriptions', uuid(), { ...data, created_by: req.user.name, created_at: new Date().toISOString() });
   res.status(201).json(saved);
 });

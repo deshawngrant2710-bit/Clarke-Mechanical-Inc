@@ -1,4 +1,5 @@
 const express = require('express');
+const { todayNY, isoNY } = require('../lib/dates');
 const { list, getById } = require('../lib/db');
 const { paidMap, balanceOf } = require('../lib/outstanding');
 const { authMiddleware, requireRole } = require('../middleware/auth');
@@ -28,7 +29,7 @@ function monthSeries(from, to) {
 // purchase orders + payroll paid in the period. Nets to profit/loss, broken down
 // by customer (income) and by category/source (expenses).
 router.get('/pnl', async (req, res) => {
-  const today = new Date().toISOString().slice(0, 10);
+  const today = todayNY();
   const from = req.query.from || `${new Date().getFullYear()}-01-01`;
   const to = req.query.to || today;
 
@@ -131,7 +132,7 @@ router.get('/pnl', async (req, res) => {
     revenue: { total: revenueTotal, payments: pays.length, by_customer: sortDesc(revByCust) },
     expenses: { total: expensesTotal, manual: manualTotal, vendor_bills: vendorTotal, payroll: payrollTotal, subscriptions: subsForPeriod, by_category: sortDesc(expByCat), items },
     accounts_payable: (() => {
-      const t2 = new Date().toISOString().slice(0, 10);
+      const t2 = todayNY();
       const owed = vendorBills.filter(b => b.type !== 'estimate' && b.type !== 'statement' && ['open', 'pending_review'].includes(b.status));
       return { outstanding: round2(owed.reduce((s, b) => s + (Number(b.amount) || 0), 0)), overdue: round2(owed.filter(b => b.due_date && b.due_date < t2).reduce((s, b) => s + (Number(b.amount) || 0), 0)) };
     })(),
@@ -151,7 +152,7 @@ router.get('/pnl', async (req, res) => {
 router.get('/ar-aging', async (req, res) => {
   const [invoices, customers, paid] = await Promise.all([list('invoices'), list('customers'), paidMap()]);
   const custName = Object.fromEntries(customers.map(c => [c.id, c.name]));
-  const today = new Date().toISOString().slice(0, 10);
+  const today = todayNY();
   const open = invoices.filter(i => !['paid', 'cancelled', 'draft'].includes(i.status));
   const blankRow = () => ({ current: 0, d1_30: 0, d31_60: 0, d61_90: 0, d90_plus: 0, total: 0 });
   const totals = blankRow();
@@ -186,7 +187,7 @@ router.get('/cash', async (req, res) => {
 
 // GET /api/reports/tax?from&to — sales tax collected, vendor payments (1099), deductible expenses.
 router.get('/tax', async (req, res) => {
-  const today = new Date().toISOString().slice(0, 10);
+  const today = todayNY();
   const from = req.query.from || `${new Date().getFullYear()}-01-01`;
   const to = req.query.to || today;
   const [invoices, pos, expenses] = await Promise.all([list('invoices'), list('purchase_orders'), list('expenses')]);

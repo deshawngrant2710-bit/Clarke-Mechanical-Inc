@@ -4,8 +4,9 @@ import { Modal, Input, Textarea, Btn } from './UI';
 import { FileText, Camera } from 'lucide-react';
 import { fileToProof } from '../lib/imageProof';
 import toast from 'react-hot-toast';
+import { localISO } from '../lib/dates';
 
-const tomorrowStr = () => { const d = new Date(); d.setDate(d.getDate() + 1); return d.toISOString().slice(0, 10); };
+const tomorrowStr = () => { const d = new Date(); d.setDate(d.getDate() + 1); return localISO(d); };
 
 export default function ServiceRequestModal({ open, onClose, onDone, initial }) {
   const [form, setForm] = useState({ title: '', description: '', preferred_date: '', booking_window: '' });

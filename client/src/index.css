@@ -144,7 +144,15 @@ html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
 
   /* Long emails, invoice numbers and links wrap instead of pushing the page wide. */
   body { overflow-wrap: break-word; }
-  td, th { overflow-wrap: anywhere; }
+  /* Tables: never "anywhere" here. It lets a column shrink to ONE LETTER wide, which
+     stacked every word down the screen (invoices, quotes, time clock…). Cells keep
+     whole words on a line; the table scrolls sideways inside its own card instead. */
+  td, th { overflow-wrap: break-word; }
+  th { white-space: nowrap; }
+  td.text-right, th.text-right { white-space: nowrap; }          /* amounts stay on one line */
+  .app-content th, .app-content td { padding-left: 0.75rem; padding-right: 0.75rem; }   /* fit more on a phone */
+  .app-content tr > :first-child { padding-left: 1rem; }
+  .app-content tr > :last-child { padding-right: 1rem; }
 
   /* Any table that isn't already in a scroll box scrolls on its own, not the page. */
   .app-content table, .modal-surface table { max-width: 100%; }

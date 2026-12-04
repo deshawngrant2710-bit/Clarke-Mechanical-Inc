@@ -97,7 +97,7 @@ const PORTAL_NAME = { customer: 'Customer portal', technician: 'Technician porta
 
 // Taps that could change something real are never pressed (the server would refuse
 // them anyway — this just keeps the bot polite).
-const DANGER = /follow-up|follow up|delete|remove|void|pay\b|pay \$|charge|refund|send|submit|save|clock|sign ?out|log ?out|approve|decline|accept|confirm|complete|close job|mark |cancel|upload|call|text|email|share|download|print|export|whatsapp|archive|reset|disconnect|connect|import|run |run$|start|stop|assign|book|request|convert|duplicate|generate|create|new |add |\+|invite|enable|disable|turn|reply|post|sync now|retry|collect|record|issue|finish|sign/i;
+const DANGER = /arrived|travel|on my way|follow-up|follow up|delete|remove|void|pay\b|pay \$|charge|refund|send|submit|save|clock|sign ?out|log ?out|approve|decline|accept|confirm|complete|close job|mark |cancel|upload|call|text|email|share|download|print|export|whatsapp|archive|reset|disconnect|connect|import|run |run$|start|stop|assign|book|request|convert|duplicate|generate|create|new |add |\+|invite|enable|disable|turn|reply|post|sync now|retry|collect|record|issue|finish|sign/i;
 
 // Third-party services the bot never loads (costs money / not ours to load-test).
 const BLOCK = /maps\.googleapis|maps\.gstatic|js\.stripe\.com|helcim|tile\.openstreetmap|tiles\.|google-analytics|googletagmanager|facebook|hotjar/i;
@@ -160,7 +160,20 @@ function probeLayout() {
       }
     }
   }
+  // Text squeezed into a column about one letter wide (every word runs down the screen).
+  const squeezed = [];
+  for (const el of document.querySelectorAll('main *')) {
+    if (squeezed.length >= 40) break;
+    if (el.children.length) continue;
+    const t = (el.innerText || '').trim();
+    if (t.length < 4 || !visible(el)) continue;
+    const r = el.getBoundingClientRect(), s = getComputedStyle(el);
+    const fs = parseFloat(s.fontSize) || 14, lh = parseFloat(s.lineHeight) || fs * 1.4;
+    const inner = r.width - (parseFloat(s.paddingLeft) || 0) - (parseFloat(s.paddingRight) || 0);
+    if (inner < fs * 1.8 && r.height > lh * 3.5) squeezed.push(t.replace(/\s+/g, ' ').slice(0, 24));
+  }
   return {
+    squeezedN: squeezed.length, squeezed: squeezed.slice(0, 4),
     textLen: text.length,
     snag: /This screen hit a snag/i.test(text),
     overflowBy, wide, buttons: els.length,
@@ -244,6 +257,7 @@ async function runSession(browser, site, role, vp, sess, routes) {
     if (cur.server.length) F('Server error', [...new Set(cur.server)].slice(0, 3).join(', '));
     if (L.overflowBy > 1 && vp.mobile) F('Layout scrolls sideways on a phone', `${L.overflowBy}px too wide${L.wide.length ? ` — ${L.wide.join(', ')}` : ''}`);
     else if (L.overflowBy > 1) Wn('Layout wider than the window', `${L.overflowBy}px — ${L.wide.join(', ')}`);
+    if (L.squeezedN) F('Text is squeezed into a one-letter-wide column (unreadable)', `${L.squeezedN >= 40 ? '40+' : L.squeezedN} place(s), e.g. ${L.squeezed.map(x => `"${x}"`).join(', ')}`);
     if (L.cutN) F('Button cut off at the screen edge', `${L.cutN}: ${L.cut.join(', ')}`);
     if (L.coveredN) Wn('Button covered by something', `${L.coveredN}: ${L.covered.join(', ')}`);
     if (L.tinyN && vp.mobile) Wn('Tap target too small', `${L.tinyN}: ${L.tiny.join(', ')}`);
@@ -285,7 +299,7 @@ async function tapSweep(page, open, path, portal, V, label) {
       if (el.disabled || el.closest('[aria-hidden="true"]')) continue;
       const r = el.getBoundingClientRect(); if (!r.width || !r.height) continue;
       const name = (el.innerText || el.getAttribute('aria-label') || '').trim().replace(/\s+/g, ' ');
-      if (!name || name.length > 40 || danger.test(name) || /^back$|^go back$/i.test(name)) continue;
+      if (!name || name.length > 40 || danger.test(name) || /^back$|^go back$/i.test(name) || /^⚙/.test(name)) continue;   // ⚙ = pickers showing the bot's own name
       if (!out.includes(name)) out.push(name);
       if (out.length >= max) break;
     }
@@ -302,11 +316,13 @@ async function tapSweep(page, open, path, portal, V, label) {
         window.__mo = new MutationObserver(m => { window.__muts += m.length; });
         window.__mo.observe(document.body, { subtree: true, childList: true, attributes: true, characterData: true });
         window.__kids = document.body.children.length;
+        window.__layers = () => [...document.querySelectorAll('body *')].filter(el => { const c = getComputedStyle(el); if (c.position !== 'fixed' || c.display === 'none' || c.visibility === 'hidden') return false; const r = el.getBoundingClientRect(); return r.width >= innerWidth * 0.9 && r.height >= innerHeight * 0.9; }).length;
+        window.__layers0 = window.__layers();
         return location.pathname + location.search;
       });
       await loc.click({ timeout: 4000 });
       await sleep(900);
-      const st = await page.evaluate(() => ({ muts: window.__muts || 0, url: location.pathname + location.search, overlay: document.body.children.length !== window.__kids }));
+      const st = await page.evaluate(() => ({ muts: window.__muts || 0, url: location.pathname + location.search, overlay: document.body.children.length !== window.__kids || (window.__layers ? window.__layers() !== window.__layers0 : false) }));
       buttonsChecked++;
       if (st.muts === 0 && st.url === before) {
         // Tapping the tab/filter that's already selected rightly does nothing — not a dead button.
@@ -404,7 +420,7 @@ async function keyFlows(browser, site, vp, sessions, ids) {
     await t.goto(site + `/jobs/${ids.jobToday}`, { waitUntil: 'domcontentloaded' }); await t.waitForLoadState('networkidle', { timeout: 12000 }).catch(() => {});
     const txt = await t.locator('body').innerText();
     if (!/Bot Test Job/.test(txt)) return 'job did not load';
-    const btns = await t.getByRole('button', { name: /Start|On my way|Clock|In progress|Status/i }).count();
+    const btns = await t.getByRole('button', { name: /Start Job|Mark Work Done|Mark Scheduled|On my way|Work Order|Collect/i }).count();
     return btns > 0 || 'no job action buttons found';
   });
   // Offline photo: lose signal → take a photo → it must be kept on the device and

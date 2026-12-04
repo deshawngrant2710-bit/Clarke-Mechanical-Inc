@@ -3,6 +3,7 @@ import api from '../api/client';
 import PageHeader from '../components/PageHeader';
 import { Card, Btn, Spinner, Empty, Modal, Input, Select, Textarea, StatCard } from '../components/UI';
 import { Wallet, Plus, Pencil, Trash2, DollarSign, Receipt, Download } from 'lucide-react';
+import { todayLocal } from '../lib/dates';
 
 const money = (v) => `$${Number(v || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const fmtDate = (d) => {
@@ -10,7 +11,7 @@ const fmtDate = (d) => {
   const dt = new Date(String(d).length <= 10 ? String(d) + 'T00:00:00' : d);
   return isNaN(dt) ? d : dt.toLocaleDateString('en-US', { month: 'short', day: '2-digit', year: 'numeric' });
 };
-const todayStr = () => new Date().toISOString().slice(0, 10);
+const todayStr = () => todayLocal();
 const yearStart = () => `${new Date().getFullYear()}-01-01`;
 
 const blank = () => ({ date: todayStr(), category: 'Materials & supplies', vendor: '', description: '', amount: '' });

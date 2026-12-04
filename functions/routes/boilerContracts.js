@@ -1,6 +1,7 @@
 // Commercial Boiler Preventive Maintenance & Service Contracts.
 // Reuses customers, PDF engine, email and notifications — no duplicate systems.
 const express = require('express');
+const { todayNY, isoNY } = require('../lib/dates');
 const { v4: uuid } = require('uuid');
 const { list, getById, create, update, remove, nameMap } = require('../lib/db');
 const { authMiddleware, requireRole } = require('../middleware/auth');
@@ -195,7 +196,7 @@ async function pdfOpts(c) {
     doc: {
       doc_title: docTitle,
       proposal_number: c.contract_number,
-      issue_date: c.start_date || new Date().toISOString().slice(0, 10),
+      issue_date: c.start_date || todayNY(),
       expiry_date: c.expiry_date,
       body, items,
       subtotal: Number(c.annual_price) || 0, discount: 0,

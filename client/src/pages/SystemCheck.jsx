@@ -22,6 +22,7 @@ const GROUP_ICON = {
   Portals: ShieldCheck,
   Cleanup: Sparkles,
   Housekeeping: Sparkles,
+  'Supplier emails': Plug,
   Security: ShieldAlert,
   'Screens & buttons': Smartphone,
   Integrations: Plug,

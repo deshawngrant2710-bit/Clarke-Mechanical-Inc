@@ -1,4 +1,5 @@
 const express = require('express');
+const { todayNY, isoNY } = require('../lib/dates');
 const { v4: uuid } = require('uuid');
 const { list, getById, create, update, remove } = require('../lib/db');
 const { authMiddleware, requireStaff } = require('../middleware/auth');
@@ -8,7 +9,7 @@ router.use(authMiddleware, requireStaff);
 
 // Advance a YYYY-MM-DD date by a recurrence interval.
 function advance(dateStr, rec) {
-  const base = dateStr || new Date().toISOString().slice(0, 10);
+  const base = dateStr || todayNY();
   const d = new Date(base + 'T00:00:00');
   if (rec === 'daily') d.setDate(d.getDate() + 1);
   else if (rec === 'weekly') d.setDate(d.getDate() + 7);

@@ -10,9 +10,10 @@ import {
 import { printDocument, sharePdf, downloadPdf, buildDocumentHtml } from '../lib/printDoc';
 import { PACKAGES, PRICING_GUIDE, packageFor, contractDocPayload, money, RESIDENTIAL_PLANS, RESIDENTIAL_ADDONS, residentialTotals } from '../lib/boilerContract';
 import toast from 'react-hot-toast';
+import { todayLocal, localISO } from '../lib/dates';
 
-const today = () => new Date().toISOString().slice(0, 10);
-const plusYear = () => { const d = new Date(); d.setFullYear(d.getFullYear() + 1); return d.toISOString().slice(0, 10); };
+const today = () => todayLocal();
+const plusYear = () => { const d = new Date(); d.setFullYear(d.getFullYear() + 1); return localISO(d); };
 const emptyBoiler = () => ({ type: 'Scotch marine', manufacturer: '', model: '', serial: '', capacity: '', fuel: 'Natural gas', system: 'Steam' });
 const blank = () => ({
   contract_type: 'commercial',

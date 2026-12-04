@@ -10,6 +10,7 @@ import {
 import DirectionsButton from '../components/DirectionsButton';
 import { estimateTravelMinutes, haversineMiles, minToLabel, hmToMin } from '../lib/dispatch';
 import toast from 'react-hot-toast';
+import { todayLocal } from '../lib/dates';
 
 const LEAFLET_CSS = 'https://unpkg.com/leaflet@1.9.4/dist/leaflet.css';
 const LEAFLET_JS = 'https://unpkg.com/leaflet@1.9.4/dist/leaflet.js';
@@ -33,7 +34,7 @@ function loadLeaflet() {
   return leafletPromise;
 }
 
-const today = () => new Date().toISOString().slice(0, 10);
+const today = () => todayLocal();
 const shiftDate = (d, days) => { const x = new Date(d + 'T00:00:00'); x.setDate(x.getDate() + days); return x.toISOString().slice(0, 10); };
 const prettyDate = (d) => new Date(d + 'T00:00:00').toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' });
 const loc = (j) => (j && j.lat != null && j.lng != null ? { lat: j.lat, lng: j.lng } : null);

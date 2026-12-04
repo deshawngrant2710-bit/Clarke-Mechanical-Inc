@@ -1,4 +1,5 @@
 const express = require('express');
+const { todayNY, isoNY } = require('../lib/dates');
 const bcrypt = require('bcryptjs');
 const { v4: uuid } = require('uuid');
 const { db, list, getById, findOne, create, update, remove, findWhere } = require('../lib/db');
@@ -23,7 +24,7 @@ router.get('/', async (req, res) => {
   try {
     const [entries, jobs] = await Promise.all([list('time_entries'), list('jobs')]);
     const open = entries.filter(e => !e.clock_out);
-    const today = new Date().toISOString().slice(0, 10);
+    const today = todayNY();
     for (const u of users) {
       const entry = open.find(e => e.technician_id === u.id);
       const mine = jobs.filter(j => j.technician_id === u.id

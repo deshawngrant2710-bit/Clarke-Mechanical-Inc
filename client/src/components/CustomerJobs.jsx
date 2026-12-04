@@ -7,6 +7,7 @@ import {
   Check, Ban, CalendarClock, PenLine, Star, Camera, Navigation, Plus,
 } from 'lucide-react';
 import toast from 'react-hot-toast';
+import { localISO } from '../lib/dates';
 
 const JOB_STEPS = [
   { key: 'pending', label: 'Requested' },
@@ -16,7 +17,7 @@ const JOB_STEPS = [
   { key: 'completed', label: 'Completed' },
 ];
 
-const tomorrowStr = () => { const d = new Date(); d.setDate(d.getDate() + 1); return d.toISOString().slice(0, 10); };
+const tomorrowStr = () => { const d = new Date(); d.setDate(d.getDate() + 1); return localISO(d); };
 
 export function Stars({ value, size = 14, onChange }) {
   return (

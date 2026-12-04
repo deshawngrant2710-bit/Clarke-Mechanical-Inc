@@ -7,6 +7,7 @@
 //   https://YOUR-API/api/quo/call-summary?key=YOUR_QUO_WEBHOOK_KEY
 // event: call.summary.completed
 const express = require('express');
+const { todayNY, isoNY } = require('../lib/dates');
 const { v4: uuid } = require('uuid');
 const { list, create, findOne, findWhere } = require('../lib/db');
 const { toE164 } = require('../lib/sms');
@@ -132,7 +133,7 @@ router.post('/call-summary', async (req, res) => {
         title: `Phone message: ${name}${phone ? ` (${phone})` : ''}`.slice(0, 140),
         notes: [contact ? `Contact: ${contact}` : null, description].filter(Boolean).join('\n').slice(0, 4000),
         assigned_to: null, customer_id: null, job_id: null, job_title: null, invoice_id: null,
-        due_date: new Date().toISOString().slice(0, 10), remind_at: null,
+        due_date: todayNY(), remind_at: null,
         priority: 'normal', recurrence: 'none', comments: [],
         status: 'open', created_by: 'Sona', created_at: new Date().toISOString(), completed_at: null,
         sona_call_id: callId,
@@ -156,7 +157,7 @@ router.post('/call-summary', async (req, res) => {
         title: `Phone request — caller left no name or number${isUrgent ? ' (URGENT)' : ''}`,
         notes: [description, 'No contact details were captured. Check Messages & Calls for this call to find the number.'].join('\n').slice(0, 4000),
         assigned_to: null, customer_id: null, job_id: null, job_title: null, invoice_id: null,
-        due_date: new Date().toISOString().slice(0, 10), remind_at: null,
+        due_date: todayNY(), remind_at: null,
         priority: isUrgent ? 'high' : 'normal', recurrence: 'none', comments: [],
         status: 'open', created_by: 'Sona', created_at: new Date().toISOString(), completed_at: null,
         sona_call_id: callId,

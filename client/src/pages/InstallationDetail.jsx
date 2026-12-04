@@ -9,6 +9,7 @@ import {
   Printer, ClipboardCheck, Package, FileSignature, ExternalLink, Pencil,
 } from 'lucide-react';
 import toast from 'react-hot-toast';
+import { todayLocal } from '../lib/dates';
 
 const money = (v) => (v == null || v === '' ? '—' : `$${Number(v || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`);
 const fmtDate = (d) => { if (!d) return '—'; const x = new Date(String(d).length <= 10 ? d + 'T00:00:00' : d); return isNaN(x) ? d : x.toLocaleDateString('en-US', { month: 'short', day: '2-digit', year: 'numeric' }); };
@@ -220,7 +221,7 @@ function Equipment({ p, reload }) {
                     <td className="px-5 py-3 text-slate-700">{e.vendor_name || '—'}{e.po_ref ? <div className="text-[11px] text-slate-400">{e.po_ref}</div> : ''}</td>
                     <td className="px-5 py-3 text-slate-500">{e.serial || '—'}</td>
                     <td className="px-5 py-3 text-slate-500">{fmtDate(e.purchase_date)}</td>
-                    <td className="px-5 py-3">{e.warranty_expiry ? <span className={`text-xs font-semibold px-2 py-0.5 rounded-full ${e.warranty_expiry < new Date().toISOString().slice(0, 10) ? 'bg-red-100 text-red-700' : 'bg-emerald-100 text-emerald-700'}`}>{fmtDate(e.warranty_expiry)}</span> : <span className="text-slate-400 text-xs">—</span>}</td>
+                    <td className="px-5 py-3">{e.warranty_expiry ? <span className={`text-xs font-semibold px-2 py-0.5 rounded-full ${e.warranty_expiry < todayLocal() ? 'bg-red-100 text-red-700' : 'bg-emerald-100 text-emerald-700'}`}>{fmtDate(e.warranty_expiry)}</span> : <span className="text-slate-400 text-xs">—</span>}</td>
                     <td className="px-5 py-3 text-right text-slate-700">{money(e.cost)}</td>
                     <td className="px-5 py-3 text-right whitespace-nowrap">
                       <button onClick={() => setModal({ item: e })} className="text-slate-400 hover:text-blue-600 p-1"><Pencil size={15} /></button>

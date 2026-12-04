@@ -22,6 +22,7 @@ const AiLead = () => (
 import { cacheGet, cacheHas, cacheSet } from '../lib/queryCache';
 import SheetSelect from '../components/SheetSelect';
 import toast from 'react-hot-toast';
+import { todayLocal } from '../lib/dates';
 
 function Chip({ children, icon, tone }) {
   const cls = tone === 'muted' ? 'bg-slate-50 text-slate-400' : 'bg-slate-100 text-slate-600';
@@ -90,7 +91,7 @@ function AssignSheet({ job, techs, onClose, onAssign }) {
 
 const JOB_TYPES = ['AC Repair', 'AC Installation', 'Heating Repair', 'Heating Installation', 'Maintenance', 'Inspection', 'Ductwork', 'Ventilation', 'Emergency', 'Other'];
 const empty = { title: '', description: '', customer_id: '', technician_id: '', status: 'pending', priority: 'normal', job_type: '', scheduled_date: '', scheduled_time: '', address: '', notes: '' };
-const isToday = (d) => d === new Date().toISOString().slice(0, 10);
+const isToday = (d) => d === todayLocal();
 
 export default function Jobs() {
   const [jobs, setJobs] = useState(() => cacheGet('/jobs') || []);

@@ -1,4 +1,5 @@
 const express = require('express');
+const { todayNY, isoNY } = require('../lib/dates');
 const { list, findWhere, nameMap } = require('../lib/db');
 const { paidMap, balanceOf } = require('../lib/outstanding');
 const { authMiddleware, requireStaff } = require('../middleware/auth');
@@ -6,7 +7,7 @@ const { authMiddleware, requireStaff } = require('../middleware/auth');
 const router = express.Router();
 router.use(authMiddleware, requireStaff);
 
-const today = () => new Date().toISOString().slice(0, 10);
+const today = () => todayNY();
 const monthKey = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
 
 // Technicians get a personal, scoped dashboard — only their own jobs/schedule/hours,

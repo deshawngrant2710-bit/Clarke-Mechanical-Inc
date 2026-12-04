@@ -7,6 +7,7 @@ import { BarChart3, Download, DollarSign, AlertTriangle, Users, FileText, Trendi
 import { buildPnlHtml, printHtml } from '../lib/printDoc';
 import ExpensesManager from '../components/ExpensesManager';
 import SubscriptionsManager from '../components/SubscriptionsManager';
+import { todayLocal } from '../lib/dates';
 
 const money = (v) => `$${Number(v || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const money0 = (v) => `$${Math.round(Number(v || 0)).toLocaleString('en-US')}`;
@@ -15,7 +16,7 @@ const fmtDate = (d) => {
   const dt = new Date(String(d).length <= 10 ? String(d) + 'T00:00:00' : d);
   return isNaN(dt) ? d : dt.toLocaleDateString('en-US', { month: 'short', day: '2-digit', year: 'numeric' });
 };
-const todayStr = () => new Date().toISOString().slice(0, 10);
+const todayStr = () => todayLocal();
 const yearStart = () => `${new Date().getFullYear()}-01-01`;
 
 function downloadCSV(filename, rows) {

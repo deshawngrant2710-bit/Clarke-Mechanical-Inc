@@ -882,7 +882,9 @@ export function printDocument(opts) {
 // Print / Save-PDF and Close buttons. Works in the native app (where pop-up
 // windows are blocked) and in the browser. Any embedded auto-print script is
 // stripped so it never fires on its own.
-export function printHtml(rawHtml) {
+// opts.onMessage(msg) receives postMessage data from the document (used by fillable
+// forms such as the work order). Returns { post(msg), close() }.
+export function printHtml(rawHtml, opts = {}) {
   const html = String(rawHtml || '').replace(/<script>[\s\S]*?window\.print\(\)[\s\S]*?<\/script>/gi, '');
 
   const overlay = document.createElement('div');
@@ -911,10 +913,25 @@ export function printHtml(rawHtml) {
   document.body.appendChild(overlay);
   document.documentElement.classList.add('modal-open');
 
-  const cleanup = () => { overlay.remove(); document.documentElement.classList.remove('modal-open'); };
+  const post = (msg) => { try { frame.contentWindow?.postMessage(msg, '*'); } catch { /* closed */ } };
+  const onMsg = (ev) => { if (ev.source === frame.contentWindow && typeof opts.onMessage === 'function') { try { opts.onMessage(ev.data); } catch { /* ignore */ } } };
+  if (opts.onMessage) window.addEventListener('message', onMsg);
+
+  const cleanup = () => {
+    // Let a form hand over anything typed in the last moment before it disappears.
+    post({ type: 'cm-work-order-flush' });
+    setTimeout(() => {
+      window.removeEventListener('message', onMsg);
+      overlay.remove(); document.documentElement.classList.remove('modal-open');
+      try { opts.onClose?.(); } catch { /* ignore */ }
+    }, opts.onMessage ? 120 : 0);
+  };
   closeBtn.onclick = cleanup;
   printBtn.onclick = () => {
+    // Take focus off the field being typed in so its text is committed before printing.
+    try { frame.contentDocument?.activeElement?.blur?.(); } catch { /* ignore */ }
     try { frame.contentWindow.focus(); frame.contentWindow.print(); }
     catch { try { window.print(); } catch { /* ignore */ } }
   };
+  return { post, close: cleanup };
 }

@@ -8,10 +8,11 @@ import {
 import { ShoppingCart, Plus, PlusCircle, Trash2, Mail, Printer, PackageCheck, Building2, Pencil } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { printHtml } from '../lib/printDoc';
+import { todayLocal } from '../lib/dates';
 
 const money = (n) => `$${(Number(n) || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const emptyItem = () => ({ description: '', quantity: 1, unit_cost: 0, inventory_id: null });
-const emptyPO = () => ({ vendor_id: '', order_date: new Date().toISOString().slice(0, 10), expected_date: '', notes: '', items: [emptyItem()] });
+const emptyPO = () => ({ vendor_id: '', order_date: todayLocal(), expected_date: '', notes: '', items: [emptyItem()] });
 
 export default function Purchasing() {
   const [orders, setOrders] = useState(null);

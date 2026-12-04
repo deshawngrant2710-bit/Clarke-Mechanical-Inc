@@ -5,14 +5,17 @@ import { Card, StatCard, Btn, Spinner, Empty, Modal, Input, Select, Textarea } f
 import SignaturePad from '../components/SignaturePad';
 import { FileStack, Plus, Check, DollarSign, AlertTriangle, Trash2, Pencil, Ban, Clock, Mail, FileText, ShieldCheck, Eye, Loader2, FileCheck2, ClipboardList, RotateCcw, X } from 'lucide-react';
 import toast from 'react-hot-toast';
+import { todayLocal } from '../lib/dates';
 
 const money = (v) => `$${Number(v || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+// "Dec 1, 9:14 PM" for a timestamp (or an email's Date header).
+const fmtWhen = (v) => { const d = new Date(v); return Number.isNaN(d.getTime()) ? '' : d.toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }); };
 const fmtDate = (d) => {
   if (!d) return '—';
   const dt = new Date(String(d).length <= 10 ? String(d) + 'T00:00:00' : d);
   return isNaN(dt) ? d : dt.toLocaleDateString('en-US', { month: 'short', day: '2-digit', year: 'numeric' });
 };
-const today = () => new Date().toISOString().slice(0, 10);
+const today = () => todayLocal();
 const blank = () => ({ type: 'bill', vendor_id: '', vendor_name: '', invoice_number: '', amount: '', bill_date: today(), due_date: '', notes: '' });
 
 const STATUS = {
@@ -47,9 +50,47 @@ export default function Payables() {
     api.get('/vendor-bills').then(r => setBills(r.data)).catch(() => setBills([]));
     api.get('/vendor-bills/summary').then(r => setSummary(r.data)).catch(() => {});
   };
-  const loadGmail = () => api.get('/gmail/status').then(r => setGmail(r.data)).catch(() => setGmail(null));
+  const loadGmail = () => api.get('/vendor-bills/email-status').then(r => { setGmail(r.data); return r.data; }).catch(() => { setGmail(null); return null; });
   useEffect(load, []);
-  useEffect(() => { api.get('/purchasing/vendors').then(r => setVendors(r.data)).catch(() => {}); loadGmail(); }, []);
+
+  // Supplier email import: check the inbox (in rounds, so a backlog is worked through)
+  // and say exactly what happened. `auto` = the quiet check when the page opens.
+  const [checking, setChecking] = useState(null);     // null | { read, imported }
+  const [emailLog, setEmailLog] = useState(null);     // null | [] (the "what did it do with each email" list)
+  const [filing, setFiling] = useState(null);
+  const checkEmail = async (auto = false) => {
+    if (checking) return;
+    setChecking({ read: 0, imported: 0 });
+    let read = 0, imported = 0, skipped = 0, last = null;
+    try {
+      for (let round = 0; round < 12; round++) {
+        const { data } = await api.post('/vendor-bills/scan-email', auto && round === 0 ? { auto: true } : {}, { timeout: 120000 });
+        last = data;
+        if (!data.ok || data.skipped || !data.connected) break;
+        read += data.read || 0; imported += data.imported || 0; skipped += data.skipped || 0;
+        setChecking({ read, imported });
+        if (imported) load();
+        if (!data.remaining) break;
+      }
+      if (last && last.ok === false) { if (!auto) toast.error(last.needs_reconnect ? 'The inbox connection has expired — reconnect it to import again.' : `Could not check the inbox: ${last.error || 'unknown error'}`); }
+      else if (!auto || imported) {
+        if (last?.skipped === 'checked_recently' || last?.skipped === 'already_running') { if (!auto) toast('The inbox was checked a moment ago.'); }
+        else toast.success(imported ? `${imported} new document${imported === 1 ? '' : 's'} filed from email — see To review, Estimates and Statements.` : read ? `Checked ${read} new email${read === 1 ? '' : 's'} — nothing new to file.` : 'Inbox checked — nothing new.');
+      }
+    } catch (e) { if (!auto) toast.error(e.response?.data?.error || 'Could not check the inbox right now.'); }
+    finally { setChecking(null); loadGmail(); load(); }
+  };
+  const openEmailLog = () => { setEmailLog([]); api.get('/vendor-bills/email-log').then(r => setEmailLog(r.data || [])).catch(() => { toast.error('Could not load the email log'); setEmailLog(null); }); };
+  const fileAnyway = async (row) => {
+    setFiling(row.id);
+    try { await api.post(`/vendor-bills/email-log/${row.id}/import`, {}, { timeout: 120000 }); toast.success('Filed — it is under To review.'); load(); openEmailLog(); }
+    catch (e) { toast.error(e.response?.data?.error || 'Could not file that email.'); }
+    finally { setFiling(null); }
+  };
+  useEffect(() => {
+    api.get('/purchasing/vendors').then(r => setVendors(r.data)).catch(() => {});
+    loadGmail().then(g => { if (g?.connected && !g.needs_reconnect) checkEmail(true); });
+  }, []);
 
   // Returning from the Google authorization flow.
   useEffect(() => {
@@ -120,11 +161,41 @@ export default function Payables() {
         <Btn onClick={openNew}><Plus size={16} /> Add bill</Btn>
       </PageHeader>
 
-      {/* Gmail auto-import status */}
-      {gmail && (gmail.connected ? (
-        <div className="mb-5 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 flex items-center justify-between gap-3">
-          <div className="flex items-center gap-2 text-sm text-emerald-800"><ShieldCheck size={16} /> Inbox connected{gmail.email ? ` (${gmail.email})` : ''} — vendor invoices import automatically.</div>
-          {isAdmin && <button onClick={disconnectGmail} className="text-xs text-slate-500 hover:text-red-600">Disconnect</button>}
+      {/* Supplier email import: connection + when it last checked + what it found */}
+      {gmail && (gmail.connected && (gmail.needs_reconnect || gmail.last_error) ? (
+        <div className="mb-5 rounded-xl border border-red-300 bg-red-50 px-4 py-3">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-start gap-2 text-sm text-red-800 min-w-0">
+              <AlertTriangle size={18} className="shrink-0 mt-0.5" />
+              <div>
+                <p className="font-semibold">Supplier emails are NOT being imported{gmail.last_error_at ? ` (since ${fmtWhen(gmail.last_success || gmail.last_error_at)})` : ''}.</p>
+                <p className="text-red-700">{gmail.needs_reconnect ? `The connection to ${gmail.email || 'the inbox'} has expired. Reconnect it and the system will catch up on every invoice, statement and receipt it missed.` : `The inbox could not be checked: ${gmail.last_error}`}</p>
+              </div>
+            </div>
+            <div className="flex gap-2 shrink-0">
+              {isAdmin ? <Btn size="sm" onClick={connectGmail}><Mail size={14} /> Reconnect inbox</Btn> : <span className="text-xs text-red-700">Ask an admin to reconnect.</span>}
+              <Btn size="sm" variant="outline" onClick={() => checkEmail(false)} loading={!!checking}>Try again</Btn>
+            </div>
+          </div>
+        </div>
+      ) : gmail.connected ? (
+        <div className="mb-5 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-start gap-2 text-sm text-emerald-800 min-w-0">
+            <ShieldCheck size={16} className="shrink-0 mt-0.5" />
+            <div>
+              <p>Inbox connected{gmail.email ? ` (${gmail.email})` : ''} — invoices, statements, estimates and receipts are filed here automatically.</p>
+              <p className="text-xs text-emerald-700">
+                {checking ? `Reading the inbox… ${checking.read} email${checking.read === 1 ? '' : 's'} read, ${checking.imported} filed`
+                  : gmail.last_check ? `Last checked ${fmtWhen(gmail.last_check)}${gmail.last_result ? ` · ${gmail.last_result.imported} filed, ${gmail.last_result.skipped} skipped${gmail.last_result.remaining ? `, ${gmail.last_result.remaining} still to read` : ''}` : ''}`
+                    : 'Not checked yet'}
+              </p>
+            </div>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <Btn size="sm" onClick={() => checkEmail(false)} loading={!!checking}><Mail size={14} /> Check email now</Btn>
+            <Btn size="sm" variant="outline" onClick={openEmailLog}>What was read</Btn>
+            {isAdmin && <button onClick={disconnectGmail} className="text-xs text-slate-500 hover:text-red-600 px-1">Disconnect</button>}
+          </div>
         </div>
       ) : gmail.configured ? (
         <div className="mb-5 rounded-xl border border-blue-200 bg-blue-50/60 px-4 py-3 flex items-center justify-between gap-3">
@@ -134,6 +205,25 @@ export default function Payables() {
       ) : isAdmin ? (
         <div className="mb-5 rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm text-slate-500 flex items-center gap-2"><Mail size={16} /> Email auto-import needs the Google keys added in Render first (see DEPLOY.md).</div>
       ) : null)}
+
+      {/* What the import did with each email */}
+      <Modal open={!!emailLog} onClose={() => setEmailLog(null)} title="Emails the system has read" subtitle="Newest first. If it skipped something that IS a bill, file it from here." size="xl">
+        {emailLog && emailLog.length === 0 ? <p className="text-sm text-slate-500 py-6 text-center">Nothing read yet — tap “Check email now”.</p> : (
+          <div className="divide-y divide-slate-100">
+            {(emailLog || []).map(r => (
+              <div key={r.id} className="py-3 flex flex-wrap items-start gap-x-3 gap-y-1.5">
+                <span className={`shrink-0 mt-0.5 text-[11px] font-semibold px-2 py-0.5 rounded-full ${r.result === 'imported' ? 'bg-emerald-100 text-emerald-700' : r.result === 'retry' ? 'bg-amber-100 text-amber-700' : 'bg-slate-100 text-slate-600'}`}>{r.result === 'imported' ? `Filed${r.filed > 1 ? ` (${r.filed})` : ''}` : r.result === 'retry' ? 'Will retry' : 'Skipped'}</span>
+                <div className="min-w-0 flex-1 basis-56">
+                  <p className="text-sm font-medium text-slate-800 break-words">{r.subject || '(no subject)'}</p>
+                  <p className="text-xs text-slate-500 break-words">{r.from || r.from_email}{r.email_date ? ` · ${fmtWhen(r.email_date)}` : ''}</p>
+                  {r.reason && <p className="text-xs text-slate-400 mt-0.5 break-words">{r.reason}</p>}
+                </div>
+                {r.result !== 'imported' && <Btn size="sm" variant="outline" className="shrink-0 whitespace-nowrap" loading={filing === r.id} onClick={() => fileAnyway(r)}>File it anyway</Btn>}
+              </div>
+            ))}
+          </div>
+        )}
+      </Modal>
 
       <div className="grid grid-cols-3 gap-4 mb-5">
         <StatCard label="Outstanding" value={summary?.outstanding || 0} prefix="$" decimals={2} icon={<DollarSign size={18} />} color="orange" />
@@ -180,6 +270,13 @@ export default function Payables() {
                       <td className="px-5 py-3">
                         <div className="text-slate-800 font-medium">{b.vendor_name || 'Vendor'}</div>
                         {stm && <div className="text-[11px] text-slate-400 mt-0.5">Statement total {money(b.amount)}</div>}
+                        {(b.doc_kind === 'receipt' || b.doc_kind === 'credit' || b.unknown_sender) && (
+                          <div className="flex flex-wrap gap-1 mt-1">
+                            {b.doc_kind === 'receipt' && <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-teal-100 text-teal-700">Payment receipt</span>}
+                            {b.doc_kind === 'credit' && <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-violet-100 text-violet-700">Credit / refund</span>}
+                            {b.unknown_sender && <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-amber-100 text-amber-700" title={b.email_from || ''}>New sender — not in vendor list</span>}
+                          </div>
+                        )}
                         {b.approved_by && (
                           <button onClick={() => setSigView(b)} className="text-[11px] text-emerald-600 hover:text-emerald-700 inline-flex items-center gap-1 mt-0.5">
                             <ShieldCheck size={11} /> Signed off by {b.approved_by}{b.approval_signature ? ' · view' : ''}

@@ -315,6 +315,8 @@ async function runSweep({ trigger = 'manual' } = {}) {
     checks.push(...sec.checks);
     // Housekeeping: tidy up junk the system creates on its own (e.g. empty "Phone caller" records).
     try { checks.push(...(await require('./housekeeping').run())); } catch (e) { checks.push(row('Housekeeping', 'Housekeeping', 'warn', e.message)); }
+    // Supplier emails: read the inbox, and say so loudly if the connection has broken.
+    try { checks.push(await require('./vendorEmail').healthRow()); } catch (e) { checks.push(row('Supplier emails', 'Invoices, statements & receipts imported from email', 'warn', e.message)); }
     checks.push(...integrationChecks());
     checks.push(...(await integrityChecks()));
     checks.push(...(await browserChecks()));

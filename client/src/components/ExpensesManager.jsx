@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import api from '../api/client';
 import { Card, CardHeader, Btn, Modal, Input, Select, Textarea, Empty, Spinner } from './UI';
 import { Wallet, Plus, Pencil, Trash2, Download } from 'lucide-react';
+import { todayLocal } from '../lib/dates';
 
 const money = (v) => `$${Number(v || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const fmtDate = (d) => {
@@ -9,7 +10,7 @@ const fmtDate = (d) => {
   const dt = new Date(String(d).length <= 10 ? String(d) + 'T00:00:00' : d);
   return isNaN(dt) ? d : dt.toLocaleDateString('en-US', { month: 'short', day: '2-digit', year: 'numeric' });
 };
-const today = () => new Date().toISOString().slice(0, 10);
+const today = () => todayLocal();
 const blank = () => ({ date: today(), category: 'Materials & supplies', vendor: '', description: '', amount: '' });
 
 // One-off business expenses, scoped to the report's date range. Recurring costs

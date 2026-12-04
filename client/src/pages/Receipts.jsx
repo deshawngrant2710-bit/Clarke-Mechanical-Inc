@@ -6,6 +6,7 @@ import { Card, CardHeader, StatCard, Empty, Spinner, Btn, SearchInput, Modal, In
 import { Receipt, DollarSign, Search, Printer, Share2, Mail, Download, FileText, Plus, MessageCircle, Trash2 } from 'lucide-react';
 import { printDocument, sharePdf } from '../lib/printDoc';
 import toast from 'react-hot-toast';
+import { todayLocal } from '../lib/dates';
 
 const telDigits = (p) => { let d = String(p || '').replace(/[^\d]/g, ''); if (d.length === 10) d = '1' + d; return d; };
 
@@ -33,7 +34,7 @@ export default function Receipts() {
   useEffect(load, []);
   useEffect(() => { api.get('/customers').then(r => setCustomers(r.data)).catch(() => {}); }, []);
 
-  const openCreate = () => { setForm({ customer_id: '', customer_name: '', amount: '', method: 'cash', reference: '', description: '', paid_at: new Date().toISOString().slice(0, 10) }); setCreateOpen(true); };
+  const openCreate = () => { setForm({ customer_id: '', customer_name: '', amount: '', method: 'cash', reference: '', description: '', paid_at: todayLocal() }); setCreateOpen(true); };
   async function createReceipt() {
     if (!(Number(form.amount) > 0)) return toast.error('Enter an amount greater than zero');
     if (!form.customer_id && !form.customer_name.trim()) return toast.error('Choose a customer or type a name');

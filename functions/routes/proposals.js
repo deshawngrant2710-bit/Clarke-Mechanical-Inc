@@ -1,4 +1,5 @@
 const express = require('express');
+const { todayNY, isoNY } = require('../lib/dates');
 const { v4: uuid } = require('uuid');
 const { list, getById, create, update, remove, nameMap, findWhere } = require('../lib/db');
 const { authMiddleware, requireRole } = require('../middleware/auth');
@@ -79,7 +80,7 @@ function shape(body) {
     customer_id: body.customer_id || null,
     title: String(body.title || 'Proposal'),
     status: body.status || 'draft',
-    issue_date: body.issue_date || new Date().toISOString().slice(0, 10),
+    issue_date: body.issue_date || todayNY(),
     expiry_date: body.expiry_date || null,
     prepared_by: body.prepared_by || null,
     service_address: body.service_address || null,
@@ -178,7 +179,7 @@ router.post('/:id/convert-to-invoice', async (req, res) => {
   const num = `CL-${String(max + 1).padStart(4, '0')}`;
   const saved = await create('invoices', uuid(), {
     invoice_number: num, customer_id: p.customer_id, job_id: null, status: 'draft',
-    issue_date: new Date().toISOString().slice(0, 10), due_date: null,
+    issue_date: todayNY(), due_date: null,
     subtotal, discount, tax_rate, tax_amount, total, deposit: p.deposit || 0,
     notes: `Created from proposal ${p.proposal_number}`, items: p.items || [],
     from_proposal: p.id,

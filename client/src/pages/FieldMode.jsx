@@ -9,8 +9,9 @@ import {
   Navigation, MapPin, Phone, MessageSquare, Play, CheckCircle2, Clock, Camera,
   Wrench, ClipboardCheck, PenLine, FileText, ChevronRight, History, Timer, Flag,
 } from 'lucide-react';
+import { todayLocal } from '../lib/dates';
 
-const today = () => new Date().toISOString().slice(0, 10);
+const today = () => todayLocal();
 const fullAddress = (job, c) =>
   job.address || (c ? [c.address, c.city, c.state, c.zip].filter(Boolean).join(', ') : '') || '';
 const mapsLink = (a) => `https://maps.apple.com/?daddr=${encodeURIComponent(a)}`;

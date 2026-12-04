@@ -1,4 +1,5 @@
 const express = require('express');
+const { todayNY, isoNY } = require('../lib/dates');
 const { v4: uuid } = require('uuid');
 const { db, list, getById, findWhere, create, update, remove, nameMap } = require('../lib/db');
 const { authMiddleware } = require('../middleware/auth');
@@ -73,7 +74,7 @@ const BOOKING_WINDOWS = [
   { label: '2:00–4:00 PM', start: '14:00', end: '16:00' },
   { label: '4:00–6:00 PM', start: '16:00', end: '18:00' },
 ];
-const tomorrowISO = () => { const d = new Date(); d.setDate(d.getDate() + 1); return d.toISOString().slice(0, 10); };
+const tomorrowISO = () => { const d = new Date(); d.setDate(d.getDate() + 1); return isoNY(d); };
 
 // How many non-cancelled jobs already occupy each window on a given date.
 // A job counts if it was booked into the window (booking_window) OR its scheduled_time
@@ -329,7 +330,7 @@ router.post('/contracts/:id/accept', async (req, res) => {
   const invoice_number = await nextInvoiceNumber();
   const inv = await create('invoices', uuid(), {
     invoice_number, customer_id: c.customer_id, job_id: null, status: 'sent',
-    issue_date: new Date().toISOString().slice(0, 10), due_date: null,
+    issue_date: todayNY(), due_date: null,
     subtotal: payNow, discount: 0, tax_rate: 0, tax_amount: 0, total: payNow, deposit: 0,
     notes: `${c.contract_type === 'residential' ? 'Maintenance' : 'Boiler service'} agreement ${c.contract_number} — ${summary}`, items,
     from_contract: c.id,
@@ -485,7 +486,7 @@ router.post('/jobs/:id/signoff', async (req, res) => {
   // Signing off completes the job.
   await update('jobs', req.params.id, {
     signature, signed_by: (signed_by || records[0]?.name || req.user.name), signed_at: new Date().toISOString(),
-    status: 'completed', completed_date: job.completed_date || new Date().toISOString().slice(0, 10),
+    status: 'completed', completed_date: job.completed_date || todayNY(),
   });
   const saved = await getById('jobs', req.params.id);
   await require('../lib/jobClock').onJobStatus(saved, job.status, { req });   // customer sign-off completes the job → clock out

@@ -1,4 +1,5 @@
 const express = require('express');
+const { todayNY, isoNY } = require('../lib/dates');
 const { v4: uuid } = require('uuid');
 const { list, create } = require('../lib/db');
 const { authMiddleware, requireRole } = require('../middleware/auth');
@@ -44,7 +45,7 @@ async function buildContext(message) {
     for (const p of payments) { if (p.invoice_id) paidBy[p.invoice_id] = (paidBy[p.invoice_id] || 0) + (Number(p.amount) || 0); }
     const balOf = (i) => Math.max(0, (Number(i.total) || 0) - (paidBy[i.id] || 0));
     const nameOf = Object.fromEntries(customers.map(c => [c.id, c.name || 'Unknown']));
-    const today = new Date().toISOString().slice(0, 10);
+    const today = todayNY();
     const m = (v) => `$${(Number(v) || 0).toFixed(2)}`;
     const unpaid = invoices.filter(i => i.status !== 'paid' && i.status !== 'cancelled');
     const outstanding = unpaid.reduce((s, i) => s + balOf(i), 0);
@@ -197,7 +198,7 @@ router.post('/', async (req, res) => {
     const history = Array.isArray(req.body.history) ? req.body.history : [];
     const context = await buildContext(message);
     const contents = [
-      { role: 'user', parts: [{ text: `Today's date is ${new Date().toISOString().slice(0, 10)}.` }] },
+      { role: 'user', parts: [{ text: `Today's date is ${todayNY()}.` }] },
       ...(context ? [{ role: 'user', parts: [{ text: `CURRENT BUSINESS DATA (use to answer; do not invent):\n${context}` }] }] : []),
       ...history.slice(-10).filter(m => m && m.text).map(m => ({ role: m.role === 'assistant' ? 'model' : 'user', parts: [{ text: String(m.text) }] })),
       { role: 'user', parts: [{ text: message }] },

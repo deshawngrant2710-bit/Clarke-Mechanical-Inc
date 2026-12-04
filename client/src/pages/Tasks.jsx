@@ -6,8 +6,9 @@ import PageHeader from '../components/PageHeader';
 import { Card, Btn, Modal, Input, Select, Textarea, Empty, SkeletonPage } from '../components/UI';
 import { CheckSquare, Plus, Trash2, User, Calendar, Circle, CheckCircle2, Repeat, MessageSquare, Briefcase, FileText, Send, Bell } from 'lucide-react';
 import toast from 'react-hot-toast';
+import { todayLocal } from '../lib/dates';
 
-const today = () => new Date().toISOString().slice(0, 10);
+const today = () => todayLocal();
 const fmtDate = (d) => (d ? new Date(d + 'T00:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) : null);
 const RECUR_LABEL = { daily: 'Daily', weekly: 'Weekly', biweekly: 'Every 2 weeks', monthly: 'Monthly' };
 

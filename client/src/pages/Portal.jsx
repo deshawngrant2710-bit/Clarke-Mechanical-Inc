@@ -17,6 +17,7 @@ import {
   Download, Ban, CalendarClock, Lock, Star, PenLine, MessageSquare, HelpCircle, Sparkles, Send, CreditCard, Eye, Camera, Receipt, Navigation,
 } from 'lucide-react';
 import toast from 'react-hot-toast';
+import { todayLocal } from '../lib/dates';
 
 const money = (v) => `$${Number(v || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
@@ -187,7 +188,7 @@ export default function Portal() {
   const inSupport = supportTabs.some(t => t.id === tab);
   const tabs = inSupport ? supportTabs : accountTabs;
 
-  const today = new Date().toISOString().slice(0, 10);
+  const today = todayLocal();
   const nextAppt = [...jobs]
     .filter(j => j.scheduled_date && j.scheduled_date >= today && !['completed', 'cancelled'].includes(j.status))
     .sort((a, b) => (a.scheduled_date + (a.scheduled_time || '')).localeCompare(b.scheduled_date + (b.scheduled_time || '')))[0] || null;

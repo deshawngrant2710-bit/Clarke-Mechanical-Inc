@@ -16,9 +16,10 @@ import VoidDialog from '../components/VoidDialog';
 import { BUILTIN_PROPOSAL_TEMPLATES } from '../lib/contractTemplates';
 import { PAYMENT_INFO } from '../lib/paymentInfo';
 import toast from 'react-hot-toast';
+import { todayLocal } from '../lib/dates';
 
 const money = (v) => `$${Number(v || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-const today = () => new Date().toISOString().slice(0, 10);
+const today = () => todayLocal();
 const emptyItem = () => ({ description: '', note: '', quantity: 1, unit_price: 0 });
 const emptyMilestone = () => ({ label: '', percent: '', amount: '', due: '' });
 const blank = () => ({

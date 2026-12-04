@@ -5,10 +5,11 @@ import PageHeader from '../components/PageHeader';
 import { Card, StatCard, Btn, Spinner, Empty, Modal, Input, Select } from '../components/UI';
 import { HardHat, Plus, FileText, Wrench, ShieldAlert, Trash2, ChevronRight, FolderOpen } from 'lucide-react';
 import toast from 'react-hot-toast';
+import { todayLocal } from '../lib/dates';
 
 const money = (v) => (v == null || v === '' ? '—' : `$${Number(v || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`);
 const fmtDate = (d) => { if (!d) return '—'; const x = new Date(String(d).length <= 10 ? d + 'T00:00:00' : d); return isNaN(x) ? d : x.toLocaleDateString('en-US', { month: 'short', day: '2-digit', year: 'numeric' }); };
-const today = () => new Date().toISOString().slice(0, 10);
+const today = () => todayLocal();
 
 export const STATUS = {
   planning: { label: 'Planning', cls: 'bg-slate-100 text-slate-600' },

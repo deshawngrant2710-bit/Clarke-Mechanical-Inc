@@ -6,6 +6,7 @@
 //   • the full start-up / commissioning report (stored as a JSON object).
 // Never exposed to the customer portal.
 const express = require('express');
+const { todayNY, isoNY } = require('../lib/dates');
 const { v4: uuid } = require('uuid');
 const { list, getById, create, update, remove, nameMap } = require('../lib/db');
 const { authMiddleware, requireStaff } = require('../middleware/auth');
@@ -17,7 +18,7 @@ const STATUSES = ['planning', 'installing', 'commissioning', 'ready_startup', 'c
 const DOC_TYPES = ['permit', 'receipt', 'material_sheet', 'spec_manual', 'inspection', 'photo', 'other'];
 const round2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
 const nowISO = () => new Date().toISOString();
-const today = () => new Date().toISOString().slice(0, 10);
+const today = () => todayNY();
 
 // Warranty expiry = purchase date + N months (returns YYYY-MM-DD or null).
 function warrantyExpiry(purchase_date, warranty_months) {
@@ -121,7 +122,7 @@ router.get('/summary', async (req, res) => {
 // (or already lapsed within the window), across all projects. For warranty lookups.
 router.get('/warranty/expiring', async (req, res) => {
   const days = Math.min(Number(req.query.days) || 90, 3650);
-  const horizon = new Date(Date.now() + days * 86400000).toISOString().slice(0, 10);
+  const horizon = isoNY(new Date(Date.now() + days * 86400000));
   const items = await list('installations');
   const rows = [];
   for (const p of items) {

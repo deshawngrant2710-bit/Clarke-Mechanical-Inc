@@ -1,11 +1,12 @@
 const { db, list, nameMap, update } = require('./db');
+const { todayNY, isoNY } = require('./dates');
 const { render, sendMail } = require('./email');
 
 const iso = (d) => d.toISOString();
 function daysFromNow(n) {
   const d = new Date();
   d.setDate(d.getDate() + n);
-  return d.toISOString().slice(0, 10);
+  return isoNY(d);
 }
 
 // Has a non-failed reminder of this type gone out for this record within `hours`?

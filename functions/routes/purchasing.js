@@ -1,4 +1,5 @@
 const express = require('express');
+const { todayNY, isoNY } = require('../lib/dates');
 const { v4: uuid } = require('uuid');
 const { list, getById, create, update, remove } = require('../lib/db');
 const { authMiddleware, requireRole } = require('../middleware/auth');
@@ -76,7 +77,7 @@ router.post('/orders', async (req, res) => {
     po_number, vendor_id: vendor_id || null,
     vendor_name: vendor?.name || req.body.vendor_name || null,
     vendor_email: vendor?.email || req.body.vendor_email || null,
-    status: 'draft', order_date: order_date || new Date().toISOString().slice(0, 10),
+    status: 'draft', order_date: order_date || todayNY(),
     expected_date: expected_date || null, items: lineItems, subtotal: total, total,
     notes: notes || null, received_at: null, created_at: new Date().toISOString(),
   });

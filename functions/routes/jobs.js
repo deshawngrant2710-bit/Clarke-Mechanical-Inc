@@ -1,4 +1,5 @@
 const express = require('express');
+const { todayNY, isoNY } = require('../lib/dates');
 const { v4: uuid } = require('uuid');
 const { db, list, getById, create, update, remove, findWhere, nameMap } = require('../lib/db');
 const { authMiddleware, requireStaff, requireRole } = require('../middleware/auth');
@@ -49,7 +50,7 @@ async function maybeAutoInvoice(job, prevStatus) {
     const invoice_number = `CL-${String(seq).padStart(4, '0')}`;
     await create('invoices', uuid(), {
       invoice_number, customer_id: job.customer_id || null, job_id: job.id, status: 'draft',
-      issue_date: new Date().toISOString().slice(0, 10), due_date: null,
+      issue_date: todayNY(), due_date: null,
       subtotal, tax_rate: rate, tax_amount, total: subtotal + tax_amount,
       notes: `Auto-prepared from job ${job.title || ''}`.trim(), items: lineItems,
       auto_prepared: true,
@@ -130,7 +131,7 @@ const sleep = (ms) => new Promise(r => setTimeout(r, ms));
 
 // GET /jobs/route/list?date=YYYY-MM-DD — the day's route with map coordinates.
 router.get('/route/list', async (req, res) => {
-  const date = req.body?.date || req.query.date || new Date().toISOString().slice(0, 10);
+  const date = req.body?.date || req.query.date || todayNY();
   const [allJobs, customers, users] = await Promise.all([list('jobs'), list('customers'), nameMap('users')]);
   const custById = Object.fromEntries(customers.map(c => [c.id, c]));
   let dayJobs = allJobs.filter(j => j.scheduled_date === date && j.status !== 'cancelled');
@@ -230,14 +231,33 @@ router.put('/:id', async (req, res) => {
   }
 
   const fields = ['title', 'description', 'customer_id', 'technician_id', 'additional_technician_ids', 'status', 'priority',
-    'job_type', 'scheduled_date', 'scheduled_time', 'completed_date', 'address', 'notes', 'work_started_at', 'work_ended_at'];
+    'job_type', 'scheduled_date', 'scheduled_time', 'completed_date', 'address', 'notes', 'work_started_at', 'work_ended_at', 'work_order'];
   // Technicians may only update their own progress fields — never (re)assign a
   // tech, change the schedule, or move the job to another customer. This mirrors
   // what Field Mode actually sends, so it changes nothing for the office/admin.
-  const TECH_FIELDS = ['status', 'notes', 'description', 'work_started_at', 'work_ended_at'];
+  const TECH_FIELDS = ['status', 'notes', 'description', 'work_started_at', 'work_ended_at', 'work_order'];
   const allowedFields = req.user.role === 'technician' ? fields.filter(f => TECH_FIELDS.includes(f)) : fields;
   const patch = {};
   for (const f of allowedFields) if (f in req.body) patch[f] = req.body[f] ?? null;
+  // The fillable work order form: a flat set of ticked boxes and typed lines.
+  if ('work_order' in patch) {
+    const w = patch.work_order;
+    if (!w || typeof w !== 'object' || Array.isArray(w)) delete patch.work_order;
+    else {
+      const clean = {};
+      for (const [k, v] of Object.entries(w).slice(0, 600)) {
+        if (!/^[a-z0-9_]{1,80}$/.test(k)) continue;
+        if (typeof v === 'boolean') clean[k] = v;
+        else if (typeof v === 'string') clean[k] = v.slice(0, 4000);
+      }
+      if (JSON.stringify(clean).length > 120000) return res.status(413).json({ error: 'The work order has too much text to save' });
+      patch.work_order = clean;
+      patch.work_order_updated_at = new Date().toISOString();
+      patch.work_order_updated_by = req.user.name || null;
+    }
+  }
+  // A job marked completed directly (no sign-off step) still needs its completion date.
+  if (patch.status === 'completed' && existing.status !== 'completed' && !existing.completed_date && !patch.completed_date) patch.completed_date = todayNY();
   patch.updated_by = req.user.id;
   if (device) patch.updated_by_device = device;
   if ('additional_technician_ids' in patch) patch.additional_technician_ids = Array.isArray(patch.additional_technician_ids) ? patch.additional_technician_ids : [];
@@ -391,7 +411,7 @@ router.post('/:id/signoff', async (req, res) => {
   const signerName = type === 'customer' ? (signed_by || 'Customer') : (req.user.name || signed_by || 'Staff');
 
   const extra = job.status === 'awaiting-signoff'
-    ? { status: 'completed', completed_date: job.completed_date || new Date().toISOString().slice(0, 10) }
+    ? { status: 'completed', completed_date: job.completed_date || todayNY() }
     : {};
   const saved = await update('jobs', req.params.id, {
     signoff_type: type, signature: signature || null, signed_by: signerName,

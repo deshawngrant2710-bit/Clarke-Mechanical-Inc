@@ -1,3 +1,4 @@
+import { todayLocal } from './dates';
 // Client mirror of the commercial boiler contract packages + agreement body
 // builder (kept in sync with functions/lib/boilerContract.js). Used to print,
 // preview and download the contract PDF from the admin page.
@@ -182,7 +183,7 @@ export function contractDocPayload(form, business, customer) {
     doc: {
       doc_title: docTitle,
       proposal_number: form.contract_number || 'DRAFT',
-      issue_date: form.start_date || new Date().toISOString().slice(0, 10),
+      issue_date: form.start_date || todayLocal(),
       expiry_date: form.expiry_date,
       body: buildContractBody({ ...form, customer_name: customer?.name }, { name: business?.business_name || business?.name }),
       items,

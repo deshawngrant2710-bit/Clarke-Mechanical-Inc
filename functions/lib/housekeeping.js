@@ -53,6 +53,26 @@ async function cleanPhoneCallers() {
   return result;
 }
 
+// Completion dates used to be stamped in UTC, so a job closed in the evening (after
+// 7 PM Eastern, 8 PM in summer) was dated the NEXT day. Fix exactly those: a completed
+// job whose date equals the UTC date of its sign-off but not the New York date.
+async function fixCompletionDates() {
+  const { isoNY } = require('./dates');
+  const { update } = require('./db');
+  let fixed = 0;
+  for (const j of await list('jobs')) {
+    if (j.status !== 'completed' || !j.completed_date || !j.signed_at) continue;
+    const t = new Date(j.signed_at);
+    if (Number.isNaN(t.getTime())) continue;
+    const utc = t.toISOString().slice(0, 10), ny = isoNY(t);
+    if (utc !== ny && j.completed_date === utc) {
+      // Write only the date (not updated_at-sensitive fields) — nothing else about the job changes.
+      try { await update('jobs', j.id, { completed_date: ny }); fixed++; } catch { /* next sweep */ }
+    }
+  }
+  return fixed;
+}
+
 // Empty the recycle bin of anything older than 30 days.
 async function purgeTrash() {
   let purged = 0;
@@ -86,8 +106,12 @@ async function run() {
     if (r.failed) bits.push(`${r.failed} could not be removed`);
     row('Empty "Phone caller" records', r.failed ? 'warn' : 'pass', bits.join(' · ') || 'none found — nothing to clean');
   } catch (e) { row('Empty "Phone caller" records', 'warn', `cleanup could not run: ${e.message}`); }
+  try {
+    const n = await fixCompletionDates();
+    row('Completion dates', 'pass', n ? `${n} job${n === 1 ? '' : 's'} closed in the evening had tomorrow's date — corrected` : 'all correct');
+  } catch (e) { row('Completion dates', 'warn', `could not check: ${e.message}`); }
   await purgeTrash();
   return rows;
 }
 
-module.exports = { run, cleanPhoneCallers, purgeTrash, restore, isEmptyPhoneCaller };
+module.exports = { run, cleanPhoneCallers, fixCompletionDates, purgeTrash, restore, isEmptyPhoneCaller };

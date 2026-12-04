@@ -16,9 +16,10 @@ import { CalculatorButton } from '../components/Calculator';
 import { cacheGet, cacheHas, cacheSet } from '../lib/queryCache';
 import SheetSelect from '../components/SheetSelect';
 import RichTextInput from '../components/RichTextInput';
+import { todayLocal } from '../lib/dates';
 
 const emptyItem = () => ({ description: '', note: '', quantity: 1, unit_price: 0 });
-const emptyForm = () => ({ customer_id: '', job_id: '', status: 'draft', issue_date: new Date().toISOString().slice(0, 10), due_date: '', items: [emptyItem()], tax_rate: 0.08875, discount_pct: 0, deposit: 0, notes: '' });
+const emptyForm = () => ({ customer_id: '', job_id: '', status: 'draft', issue_date: todayLocal(), due_date: '', items: [emptyItem()], tax_rate: 0.08875, discount_pct: 0, deposit: 0, notes: '' });
 const money = (v) => `$${Number(v || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const DRAFT_KEY = 'clarke_draft_invoice';
 const draftHasContent = (f) => !!(f && (f.customer_id
@@ -119,7 +120,7 @@ export default function Invoices() {
     const rate = Number(inv.tax_rate) || 0;
     setForm({
       customer_id: inv.customer_id || '', job_id: inv.job_id || '', status: inv.status || 'draft',
-      issue_date: inv.issue_date || new Date().toISOString().slice(0, 10), due_date: inv.due_date || '',
+      issue_date: inv.issue_date || todayLocal(), due_date: inv.due_date || '',
       items, tax_rate: rate, deposit: Number(inv.deposit) || 0, notes: inv.notes || '',
       discount_pct: sub > 0 ? +((Number(inv.discount) || 0) / sub * 100).toFixed(3) : 0,
     });
@@ -161,7 +162,7 @@ export default function Invoices() {
     return matchSearch && matchStatus;
   });
 
-  const isOverdue = (i) => i.status !== 'paid' && i.due_date && i.due_date < new Date().toISOString().slice(0, 10);
+  const isOverdue = (i) => i.status !== 'paid' && i.due_date && i.due_date < todayLocal();
   const stats = {
     outstanding: invoices.filter(i => i.status !== 'paid' && i.status !== 'cancelled').reduce((s, i) => s + (i.balance != null ? i.balance : i.total), 0),
     paid: invoices.filter(i => i.status === 'paid').reduce((s, i) => s + i.total, 0),
