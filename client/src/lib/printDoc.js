@@ -912,6 +912,12 @@ export function printHtml(rawHtml, opts = {}) {
   overlay.appendChild(frame);
   document.body.appendChild(overlay);
   document.documentElement.classList.add('modal-open');
+  // While the full-screen document is open, let the browser stop drawing the page
+  // underneath (a job with many photos is heavy) so typing and scrolling stay smooth.
+  const root = document.getElementById('root');
+  const prevCV = root ? root.style.contentVisibility : '';
+  if (root) root.style.contentVisibility = 'hidden';
+  const showPage = () => { if (root) root.style.contentVisibility = prevCV || ''; };
 
   const post = (msg) => { try { frame.contentWindow?.postMessage(msg, '*'); } catch { /* closed */ } };
   const onMsg = (ev) => { if (ev.source === frame.contentWindow && typeof opts.onMessage === 'function') { try { opts.onMessage(ev.data); } catch { /* ignore */ } } };
@@ -922,6 +928,7 @@ export function printHtml(rawHtml, opts = {}) {
     post({ type: 'cm-work-order-flush' });
     setTimeout(() => {
       window.removeEventListener('message', onMsg);
+      showPage();
       overlay.remove(); document.documentElement.classList.remove('modal-open');
       try { opts.onClose?.(); } catch { /* ignore */ }
     }, opts.onMessage ? 120 : 0);

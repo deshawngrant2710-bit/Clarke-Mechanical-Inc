@@ -9,7 +9,7 @@ import toast from 'react-hot-toast';
 import { sendEmail } from '../lib/email';
 import DirectionsButton from '../components/DirectionsButton';
 import { propertyLabel, equipmentLabel } from '../lib/inspectionForms';
-import { fileToProof } from '../lib/imageProof';
+import { fileToProof, thumbFromDataUrl } from '../lib/imageProof';
 import { useAuth } from '../context/AuthContext';
 import SignaturePad from '../components/SignaturePad';
 import { printHtml } from '../lib/printDoc';
@@ -190,6 +190,23 @@ export default function JobDetail() {
     } catch (e) { toast.error(e.response?.data?.error || 'Could not start inspection'); }
   }
   useEffect(load, [id]);
+  // Older photos were saved full-size only, which makes this screen heavy to open and
+  // slow to use on a phone. Quietly give each one a small thumbnail (a few per visit);
+  // from then on the job loads the thumbnail and fetches the full picture only when tapped.
+  const slimmed = useRef(new Set());
+  useEffect(() => {
+    const old = (job?.photos || []).filter(p => p.proof && !p.thumb && p.proof_type !== 'pdf' && !String(p.id).startsWith('tmp-') && !slimmed.current.has(p.id)).slice(0, 4);
+    if (!old.length || (typeof navigator !== 'undefined' && navigator.onLine === false)) return;
+    let stop = false;
+    (async () => {
+      for (const p of old) {
+        if (stop) return;
+        slimmed.current.add(p.id);
+        try { const thumb = await thumbFromDataUrl(p.proof); if (thumb && !stop) await api.put(`/jobs/${id}/photos/${p.id}/thumb`, { thumb }); } catch { /* try again another visit */ }
+      }
+    })();
+    return () => { stop = true; };
+  }, [job?.photos, id]);
   // Queued work just reached the server → refresh so "waiting" badges clear.
   useEffect(() => { const h = () => load(); window.addEventListener('cm-synced', h); window.addEventListener('cm-refreshed', h); return () => { window.removeEventListener('cm-synced', h); window.removeEventListener('cm-refreshed', h); }; }, [id]);
   useEffect(() => { api.get('/auth/public-info').then(r => { setBiz(r.data || {}); setBizPhone(r.data.business_phone || ''); }).catch(() => {}); }, []);
@@ -358,7 +375,27 @@ export default function JobDetail() {
     // The work order is a live form: every box can be tapped and every line typed on.
     // What's entered is saved on the job (job.work_order), so it's still there next
     // time it's opened — on any device — and it prints exactly as filled in.
-    const wo = (job.work_order && typeof job.work_order === 'object') ? job.work_order : {};
+    const saved = (job.work_order && typeof job.work_order === 'object') ? job.work_order : {};
+    // If an inspection was done on this job, start the work order from it (property
+    // type, equipment, make / model / serial, location, work performed, readings) so
+    // nobody types the same thing twice. Anything already entered on the work order wins.
+    const insp = [...(jobInspections || [])].sort((a, b) => (b.updated_at || b.created_at || '').localeCompare(a.updated_at || a.created_at || ''))[0] || null;
+    const pre = {};
+    if (insp) {
+      const info = insp.info || {};
+      const put = (k, v) => { if (v != null && String(v).trim() !== '') pre[k] = String(v).trim(); };
+      if (insp.property_type === 'residential') pre.c_prop_residential = true;
+      if (insp.property_type === 'commercial') pre.c_prop_commercial = true;
+      const EQ = { furnace: 'c_equip_gas_oil_furnace', ac: 'c_equip_central_ac_heat_pump', heat_pump: 'c_equip_central_ac_heat_pump', mini_split: 'c_equip_central_ac_heat_pump', water_heater: 'c_equip_water_heater' };
+      if (EQ[insp.equipment_type]) pre[EQ[insp.equipment_type]] = true;
+      else if (insp.equipment_type) put('f_other_equipment', equipmentLabel(insp.equipment_type));
+      put('f_manufacturer', info.make); put('f_model', info.model); put('f_serial_no', info.serial); put('f_equipment_location', info.location);
+      put('t_work_done', info.wo_work); put('t_fault_codes', info.wo_readings);
+      if (!job.description) put('t_complaint', info.wo_complaint);
+      if (insp.recommendations) put('t_follow_up', insp.recommendations);
+    }
+    const fromInsp = Object.keys(pre).some(k => !Object.prototype.hasOwnProperty.call(saved, k));
+    const wo = { ...pre, ...saved };
     const has = (k) => Object.prototype.hasOwnProperty.call(wo, k);
     const slug = (t) => String(t).toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 48);
     const cb = (group, label, auto = false) => {
@@ -476,7 +513,7 @@ export default function JobDetail() {
     }
     @media print{ .tip{display:none!important} }
     </style></head><body>
-    <div class="tip"><span>Tap a box to check it · tap any line to type</span><span id="wo-status">Saves automatically</span></div>
+    <div class="tip"><span>Tap a box to check it · tap any line to type${fromInsp ? ' · started from the inspection on this job' : ''}</span><span id="wo-status">Loading…</span></div>
 
     <div class="hdr">
       <div class="brand">${logo}</div>
@@ -549,15 +586,23 @@ export default function JobDetail() {
 
     <script>(function(){
       var t=null,P=window.parent,dirty=false;
-      function st(x){var n=document.getElementById('wo-status');if(n)n.textContent=x;}
+      // (No backslash escapes anywhere in this script: it lives inside a template string,
+      //  where one would turn into a real line-break and stop the whole script loading.)
+      var NL=String.fromCharCode(10),NBSP=String.fromCharCode(160);
+      function clean(x){x=x.split(NBSP).join(' ');while(x.length&&(x.charAt(x.length-1)===NL||x.charAt(x.length-1)===' '))x=x.slice(0,-1);return x;}
       function collect(){var o={};document.querySelectorAll('[data-k]').forEach(function(el){var k=el.getAttribute('data-k');
         if(el.getAttribute('role')==='checkbox')o[k]=el.getAttribute('aria-checked')==='true';
         else if(el.tagName==='INPUT')o[k]=el.value;
-        else o[k]=(el.innerText||'').replace(/\u00a0/g,' ').replace(/\n+$/,'');});return o;}
+        else o[k]=clean(el.innerText||'');});return o;}
       function send(final){dirty=false;try{P.postMessage({type:'cm-work-order',data:collect(),final:!!final},'*');}catch(e){}}
-      function changed(){dirty=true;st('Saving…');clearTimeout(t);t=setTimeout(send,800);}
+      var shown='';
+      function st(x){if(x===shown)return;shown=x;var n=document.getElementById('wo-status');if(n)n.textContent=x;}
+      // Wait until typing pauses (1.2s) before saving, so keystrokes are never slowed down.
+      function changed(){dirty=true;st('Saving…');clearTimeout(t);t=setTimeout(send,1200);}
       function toggle(el){var on=el.getAttribute('aria-checked')!=='true';el.setAttribute('aria-checked',on?'true':'false');el.firstElementChild.textContent=on?'☑':'☐';changed();}
-      document.addEventListener('click',function(ev){var el=ev.target.closest&&ev.target.closest('[role=checkbox]');if(el)toggle(el);});
+      var boxes=document.querySelectorAll('[role=checkbox]');
+      for(var i=0;i<boxes.length;i++){boxes[i].onclick=(function(el){return function(ev){ev.stopPropagation();toggle(el);};})(boxes[i]);}
+      window.__woReady=true;st('Saves automatically');
       document.addEventListener('keydown',function(ev){var el=ev.target.closest&&ev.target.closest('[role=checkbox]');
         if(el&&(ev.key===' '||ev.key==='Enter')){ev.preventDefault();toggle(el);}
         if(ev.key==='Enter'&&ev.target.tagName==='TD'){ev.preventDefault();ev.target.blur();}});
@@ -569,14 +614,43 @@ export default function JobDetail() {
     })();</script></body></html>`;
     // Save what's typed/checked onto the job as it changes (works offline too — it's
     // kept on the device and uploaded when there's signal).
-    const view = printHtml(html, {
+    // Saving is kept light so typing never lags:
+    //   - one save at a time; while one is on its way, newer changes just replace the
+    //     waiting copy (the latest version always wins, nothing piles up);
+    //   - the job screen underneath is NOT redrawn on every save, only once when the
+    //     form is closed;
+    //   - a failed save is retried quietly, and you're told if it still hasn't gone through.
+    const wos = { saving: false, waiting: null, latest: null, fails: 0, retry: null, view: null };
+    const say = (text) => wos.view?.post({ type: 'cm-work-order-saved', text });
+    const push = async () => {
+      if (wos.saving || !wos.waiting) return;
+      const data = wos.waiting; wos.waiting = null; wos.saving = true;
+      try {
+        const r = await api.put(`/jobs/${id}`, { work_order: data });
+        wos.latest = data; wos.fails = 0;
+        say(wos.waiting ? 'Saving…' : (r.queued ? 'Saved on this device' : 'Saved ✓'));
+      } catch (err) {
+        wos.fails += 1;
+        if (!wos.waiting) wos.waiting = data;                    // keep it — try again shortly
+        say(err.response?.data?.error ? 'Not saved — ' + err.response.data.error : 'Not saved yet — retrying…');
+        clearTimeout(wos.retry);
+        if (wos.fails < 6 && !err.response) wos.retry = setTimeout(push, 4000);
+      } finally {
+        wos.saving = false;
+        if (wos.waiting && wos.fails === 0) push();
+      }
+    };
+    wos.view = printHtml(html, {
       onMessage: (msg) => {
         if (!msg || msg.type !== 'cm-work-order' || !msg.data) return;
-        const data = msg.data;
-        setJob(j => (j ? { ...j, work_order: data } : j));
-        api.put(`/jobs/${id}`, { work_order: data })
-          .then(r => view.post({ type: 'cm-work-order-saved', text: r.queued ? 'Saved on this device' : 'Saved ✓' }))
-          .catch(err => view.post({ type: 'cm-work-order-saved', text: err.response?.data?.error ? 'Not saved — ' + err.response.data.error : 'Not saved — try again' }));
+        wos.waiting = msg.data; wos.fails = 0;
+        push();
+      },
+      onClose: () => {
+        const data = wos.waiting || wos.latest;
+        if (data) setJob(j => (j ? { ...j, work_order: data } : j));   // so reopening shows it straight away
+        if (wos.waiting && !wos.saving) push();
+        setTimeout(() => { if (wos.waiting && wos.fails > 0) toast.error('Some work order changes could not be saved — open it again when you have signal.', { duration: 8000 }); }, 6000);
       },
     });
   }

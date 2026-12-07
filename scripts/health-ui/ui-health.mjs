@@ -423,6 +423,27 @@ async function keyFlows(browser, site, vp, sessions, ids) {
     const btns = await t.getByRole('button', { name: /Start Job|Mark Work Done|Mark Scheduled|On my way|Work Order|Collect/i }).count();
     return btns > 0 || 'no job action buttons found';
   });
+  // Work order: it must open as a live form — a box ticks when tapped and the change saves.
+  if (vp.primary) {
+    await step('Technician portal', 'Work order', 'Work order opens, a box can be ticked, and it saves', async () => {
+      await t.goto(site + `/jobs/${ids.jobToday}`, { waitUntil: 'domcontentloaded' }); await t.waitForLoadState('networkidle', { timeout: 12000 }).catch(() => {});
+      const open = t.getByRole('button', { name: /Work Order/i }).first();
+      if (!(await open.count())) return 'no Work Order button on the job';
+      await open.click({ timeout: 6000 });
+      const form = t.frameLocator('iframe').last();
+      try { await form.locator('#wo-status').getByText(/Saves automatically|Saved/).waitFor({ timeout: 15000 }); }
+      catch { return 'the work order form did not start (its boxes cannot be ticked)'; }
+      const box = form.locator('[role="checkbox"][aria-checked="false"]').first();
+      const key = await box.getAttribute('data-k');
+      await box.click({ timeout: 6000 });
+      const ticked = await form.locator(`[data-k="${key}"]`).getAttribute('aria-checked');
+      if (ticked !== 'true') return 'tapping a box did not tick it';
+      try { await form.locator('#wo-status').getByText(/Saved/).waitFor({ timeout: 20000 }); }
+      catch { return 'the box ticked, but the change was not saved'; }
+      await t.getByRole('button', { name: /^Close$/ }).first().click({ timeout: 5000 }).catch(() => {});
+      return true;
+    });
+  }
   // Offline photo: lose signal → take a photo → it must be kept on the device and
   // upload by itself when signal returns. (Only on one screen size — once is enough.)
   if (vp.primary) {

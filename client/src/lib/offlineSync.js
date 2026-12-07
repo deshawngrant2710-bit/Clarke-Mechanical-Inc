@@ -154,6 +154,10 @@ function isQueueable(cfg) {
 }
 
 // --- optimistic cache patch so offline reads reflect the change ---
+// A save that carries nothing but the work-order form. These arrive every time typing
+// pauses, so they are kept as light as possible (see enqueue + applyOptimistic).
+const onlyWorkOrder = (d) => !!d && typeof d === 'object' && Object.keys(d).length === 1 && 'work_order' in d;
+
 async function patchCachedRecord(listKey, id, patch) {
   const single = await idbGet('cache', `${listKey}/${id}`);
   if (single?.data) { single.data = { ...single.data, ...patch, _pending: true }; await idbSet('cache', `${listKey}/${id}`, single); }
@@ -166,6 +170,9 @@ async function applyOptimistic(item) {
     const url = item.url;
     if (m === 'put') {
       const j = url.match(/^\/jobs\/([^/]+)$/);
+      // Work-order saves don't rewrite the saved job (which can be megabytes with photos)
+      // every time typing pauses — the waiting copy is laid over the job when it's read.
+      if (j && onlyWorkOrder(item.data)) return;
       if (j) { await patchCachedRecord('/jobs', j[1], item.data || {}); return; }
       const c = url.match(/^\/customers\/([^/]+)$/);
       if (c) { await patchCachedRecord('/customers', c[1], item.data || {}); return; }
@@ -182,6 +189,20 @@ async function addToListCache(url, entity) {
 async function enqueue(cfg) {
   const create = isCreate(cfg);
   const data = bodyOf(cfg.data);
+  // Work-order saves with no signal: keep ONE waiting copy per job and overwrite it,
+  // instead of queueing a new upload every time typing pauses.
+  if ((cfg.method || '').toLowerCase() === 'put' && onlyWorkOrder(data)) {
+    const prev = state.items.find(it => it.status === 'pending' && (it.method || '').toLowerCase() === 'put' && it.url === cfg.url && onlyWorkOrder(bodyOf(it.data)));
+    if (prev) {
+      const item = { ...prev, data, error: null, attempts: 0 };
+      try { await idbPutStrict('queue', item); }
+      catch (e) { const err = new Error('Could not save this on the device (storage may be full). Free up space or reconnect, then try again.'); err.offlineSaveFailed = true; throw err; }
+      try { await applyOptimistic(item); } catch { /* display only */ }
+      await refreshCounts();
+      if (reachable) setTimeout(() => { processQueue(); }, 50);
+      return item;
+    }
+  }
   const item = {
     v: QUEUE_V,
     opId: cfg.__opId || opId(), method: cfg.method || 'post', url: cfg.url, data,
@@ -230,7 +251,9 @@ function overlayPending(url, data) {
         const d = bodyOf(it.data) || {};
         parts.push({ id: 'tmp-' + it.opId, ...d, created_at: it.createdAt, _pending: true, _failed: it.status === 'failed' });
       }
-      return { ...data, photos, parts };
+      // A work order still waiting to upload shows as the job's work order.
+      const wo = queuedFor(new RegExp(`^/jobs/${jm[1]}$`), 'put').map(it => bodyOf(it.data)).filter(onlyWorkOrder).pop();
+      return { ...data, photos, parts, ...(wo ? { work_order: wo.work_order } : {}) };
     }
     if (u === '/time/active') {
       // Replay everything still waiting to upload, in order, over the server's answer.
@@ -572,7 +595,7 @@ export function installOffline(api) {
       cfg.headers = { ...(cfg.headers || {}), 'X-Op-Id': cfg.__opId, 'X-Device-Id': deviceId() };
       if (cfg.__force) cfg.headers['X-Force'] = 'true';
       if (cfg.__queuedAt) cfg.headers['X-Queued-At'] = cfg.__queuedAt;   // when it really happened (offline)
-      const jm = (cfg.method || '').toLowerCase() === 'put' && (cfg.url || '').match(/^\/jobs\/([^/]+)$/);
+      const jm = (cfg.method || '').toLowerCase() === 'put' && !onlyWorkOrder(bodyOf(cfg.data)) && (cfg.url || '').match(/^\/jobs\/([^/]+)$/);
       if (jm) {
         try { const c = await idbGet('cache', `/jobs/${jm[1]}`); if (c?.data?.updated_at) cfg.headers['X-Base-Updated-At'] = c.data.updated_at; } catch { /* ignore */ }
       }

@@ -2,6 +2,28 @@
 // Images are resized + JPEG-compressed; PDFs are accepted under a size cap.
 const MAX_CHARS = 900_000; // ~ base64 length ceiling (well under Firestore's 1MB doc limit)
 
+// Make a small thumbnail from a full photo that's already loaded (used to slim down
+// older job photos that were saved before thumbnails existed).
+export function thumbFromDataUrl(dataUrl) {
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.onload = () => {
+      try {
+        const s = Math.min(1, 360 / Math.max(img.width, img.height));
+        const c = document.createElement('canvas');
+        c.width = Math.max(1, Math.round(img.width * s)); c.height = Math.max(1, Math.round(img.height * s));
+        const x = c.getContext('2d');
+        x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height);
+        x.drawImage(img, 0, 0, c.width, c.height);
+        const t = c.toDataURL('image/jpeg', 0.6);
+        resolve(t.length < 110000 ? t : null);
+      } catch { resolve(null); }
+    };
+    img.onerror = () => resolve(null);
+    img.src = dataUrl;
+  });
+}
+
 export function fileToProof(file) {
   return new Promise((resolve, reject) => {
     if (!file) return reject(new Error('No file selected'));

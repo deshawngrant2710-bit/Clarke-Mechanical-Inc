@@ -451,6 +451,17 @@ router.post('/:id/photos', async (req, res) => {
   res.status(201).json({ id: saved.id, caption: saved.caption, proof_type: saved.proof_type, created_at: saved.created_at });
 });
 
+// PUT /jobs/:id/photos/:photoId/thumb — add a small thumbnail to a photo that was
+// saved before thumbnails existed, so the job opens without downloading the full picture.
+router.put('/:id/photos/:photoId/thumb', async (req, res) => {
+  const photo = await getById('job_photos', req.params.photoId);
+  if (!photo || photo.job_id !== req.params.id) return res.status(404).json({ error: 'Photo not found on this job' });
+  const t = req.body?.thumb;
+  if (typeof t !== 'string' || !t.startsWith('data:image/') || t.length > 120000) return res.status(400).json({ error: 'Invalid thumbnail' });
+  if (!photo.thumb) await update('job_photos', photo.id, { thumb: t });
+  res.json({ ok: true });
+});
+
 // DELETE /jobs/:id/photos/:photoId — remove a job photo.
 router.delete('/:id/photos/:photoId', async (req, res) => {
   const photo = await getById('job_photos', req.params.photoId);
