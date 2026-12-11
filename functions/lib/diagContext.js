@@ -30,7 +30,7 @@ const isDiagnostic = () => !!als.getStore()?.diagnostic;
 const PRIVATE = new Set(['customers', 'users', 'jobs', 'invoices', 'payments', 'vendor_bills', 'proposals',
   'time_entries', 'quotes', 'installations', 'support_chats', 'support_messages', 'boiler_contracts', 'job_photos',
   'purchase_orders', 'inspections', 'inspection_photos', 'leads', 'comm_messages', 'comm_calls', 'bank_connection',
-  'receipts', 'portal_links', 'payment_methods', 'office_tasks', 'tasks', 'twofa_challenges', 'expenses',
+  'receipts', 'portal_links', 'payment_methods', 'office_tasks', 'tasks', 'notes', 'note_folders', 'note_files', 'twofa_challenges', 'expenses',
   'device_tokens', 'payroll_payments', 'notifications', 'helcim_sessions', 'reviews', 'gmail_connection',
   'gmail_oauth', 'payment_requests', 'password_resets', 'pay_tokens', 'referrals', 'job_parts', 'email_log',
   'audit_log', 'point_events', 'security_events', 'diagnostic_reports', 'diagnostic_ui_reports', 'vendors',

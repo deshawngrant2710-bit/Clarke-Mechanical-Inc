@@ -67,6 +67,9 @@ import Messages from './pages/Messages';
 import SystemCheck from './pages/SystemCheck';
 import PortalLinkLanding from './pages/PortalLinkLanding';
 import Tasks from './pages/Tasks';
+import api from './api/client';
+import Notes from './pages/Notes';
+import { flushDrafts } from './lib/notesStore';
 import SearchResults from './pages/SearchResults';
 import AdminAssistant from './pages/AdminAssistant';
 import TimeClock from './pages/TimeClock';
@@ -109,6 +112,16 @@ function Layout() {
     let cleanup;
     initPush((link) => navigate(link)).then(c => { cleanup = c; });
     return () => { cleanup && cleanup(); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [user?.id]);
+  // Notes written with no signal upload by themselves — when the app opens and whenever
+  // signal returns — even if the Notes page isn't the one on screen.
+  useEffect(() => {
+    if (!user || user.role === 'customer') return undefined;
+    const go = () => { if (!window.location.pathname.startsWith('/notes')) flushDrafts(api, user.id).catch(() => {}); };
+    const t = setTimeout(go, 6000);
+    window.addEventListener('online', go);
+    return () => { clearTimeout(t); window.removeEventListener('online', go); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user?.id]);
   if (!user) return <Navigate to="/login" replace />;
@@ -264,6 +277,7 @@ export default function App() {
             <Route path="/purchasing" element={<Purchasing />} />
             <Route path="/vendor-bills" element={<Payables />} />
             <Route path="/tasks" element={<Tasks />} />
+            <Route path="/notes" element={<Notes />} />
             <Route path="/search" element={<SearchResults />} />
             <Route path="/assistant" element={<AdminAssistant />} />
             <Route path="/portal" element={<Portal />} />

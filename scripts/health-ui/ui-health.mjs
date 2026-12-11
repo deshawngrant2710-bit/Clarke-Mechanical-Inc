@@ -69,13 +69,13 @@ function routesFor(ids) {
     technician: [
       ['/field', 'Field Mode', /Bot Test Job \(today\)/], ['/', 'Dashboard'], ['/jobs', 'Jobs', /Bot Test Job/], [`/jobs/${ids.jobToday}`, 'Job detail', /Bot Test Job \(today\)/],
       ['/schedule', 'Schedule'], ['/route', 'Route'], ['/inspections', 'Inspections'],
-      ['/installations', 'Installations'], ['/time-clock', 'Time Clock'], ['/sync', 'Sync'], ['/account', 'My Account'],
+      ['/installations', 'Installations'], ['/time-clock', 'Time Clock'], ['/sync', 'Sync'], ['/notes', 'Notes'], ['/account', 'My Account'],
     ],
     leads: [
       ['/points', 'Points'], ['/pipeline', 'Pipeline'], ['/customers', 'Customers', /Clarke Bot Test Customer/], ['/account', 'My Account'],
     ],
     office: [
-      ['/', 'Dashboard'], ['/tasks', 'To-Do'], ['/customers', 'Customers', /Clarke Bot Test Customer/], [`/customers/${ids.customer}`, 'Customer detail', /Clarke Bot Test Customer/],
+      ['/', 'Dashboard'], ['/notes', 'Notes'], ['/tasks', 'To-Do'], ['/customers', 'Customers', /Clarke Bot Test Customer/], [`/customers/${ids.customer}`, 'Customer detail', /Clarke Bot Test Customer/],
       ['/pipeline', 'Pipeline'], ['/support', 'Support'], ['/messages', 'Messages & Calls'], ['/jobs', 'Jobs', /Bot Test Job/],
       [`/jobs/${ids.jobDone}`, 'Job detail', /Bot Test Job \(completed\)/], ['/dispatch', 'Dispatch'], ['/schedule', 'Schedule'], ['/route', 'Route'],
       ['/inspections', 'Inspections'], ['/installations', 'Installations'], ['/time-clock', 'Time Clock'],

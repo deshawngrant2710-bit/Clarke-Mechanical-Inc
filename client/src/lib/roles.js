@@ -1,6 +1,6 @@
 import {
   LayoutDashboard, Users, Briefcase, Calendar, FileText,
-  Package, UserCog, ClipboardList, Settings, LayoutList, Clock, ClipboardCheck, MessagesSquare, BarChart3, Columns3, CreditCard, Sparkles, Map, BookOpen, Wallet, ShoppingCart, CheckSquare, UserCircle, Smartphone, RefreshCw, Filter, Receipt, Mail, FileSignature, Flame, Award, Landmark, FileStack, HardHat, Phone, Bot,
+  Package, UserCog, ClipboardList, Settings, LayoutList, Clock, ClipboardCheck, MessagesSquare, BarChart3, Columns3, CreditCard, Sparkles, Map, BookOpen, Wallet, ShoppingCart, CheckSquare, UserCircle, Smartphone, RefreshCw, Filter, Receipt, Mail, FileSignature, Flame, Award, Landmark, FileStack, HardHat, Phone, Bot, NotebookPen,
 } from 'lucide-react';
 
 export const STAFF = ['admin', 'office', 'technician'];
@@ -17,6 +17,7 @@ export const NAV_GROUPS = [
     label: 'Overview',
     items: [
       { to: '/', label: 'Dashboard', icon: LayoutDashboard, roles: STAFF },
+      { to: '/notes', label: 'Notes', icon: NotebookPen, roles: [...STAFF, 'leads'] },
       { to: '/tasks', label: 'To-Do', icon: CheckSquare, roles: ['admin', 'office'] },
       { to: '/sync', label: 'Sync', icon: RefreshCw, roles: STAFF },
       { to: '/assistant', label: 'Assistant', icon: Sparkles, roles: ['admin', 'office'] },
