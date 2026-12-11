@@ -131,11 +131,7 @@ router.get('/pnl', async (req, res) => {
     period: { from, to },
     revenue: { total: revenueTotal, payments: pays.length, by_customer: sortDesc(revByCust) },
     expenses: { total: expensesTotal, manual: manualTotal, vendor_bills: vendorTotal, payroll: payrollTotal, subscriptions: subsForPeriod, by_category: sortDesc(expByCat), items },
-    accounts_payable: (() => {
-      const t2 = todayNY();
-      const owed = vendorBills.filter(b => b.type !== 'estimate' && b.type !== 'statement' && ['open', 'pending_review'].includes(b.status));
-      return { outstanding: round2(owed.reduce((s, b) => s + (Number(b.amount) || 0), 0)), overdue: round2(owed.filter(b => b.due_date && b.due_date < t2).reduce((s, b) => s + (Number(b.amount) || 0), 0)) };
-    })(),
+    accounts_payable: (() => { const t = require('../lib/vendorLedger').totals(vendorBills, todayNY()); return { outstanding: t.outstanding, overdue: t.overdue, to_review: t.to_review, to_review_amount: t.to_review_amount }; })(),
     net_profit: net, margin,
     by_month,
     compare: {

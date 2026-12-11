@@ -1,20 +1,16 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import api from '../api/client';
 import PageHeader from '../components/PageHeader';
-import { Card, StatCard, Btn, Spinner, Empty, Modal, Input, Select, Textarea } from '../components/UI';
+import { Card, StatCard, Btn, Spinner, Empty, Modal, Input, Select, Textarea, SearchInput } from '../components/UI';
 import SignaturePad from '../components/SignaturePad';
-import { FileStack, Plus, Check, DollarSign, AlertTriangle, Trash2, Pencil, Ban, Clock, Mail, FileText, ShieldCheck, Eye, Loader2, FileCheck2, ClipboardList, RotateCcw, X } from 'lucide-react';
+import { VendorCard, PayModal, money, fmtDate } from '../components/VendorLedger';
+import { FileStack, Plus, Check, DollarSign, AlertTriangle, Trash2, Pencil, Ban, Clock, Mail, FileText, ShieldCheck, Eye, Loader2, FileCheck2, ClipboardList, RotateCcw, X, Search } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { todayLocal } from '../lib/dates';
+import { isEstimate, isStatement, isPayable, balanceOf, paidOf, groupByVendor, sortGroups, normName, round2 } from '../lib/vendorLedger';
 
-const money = (v) => `$${Number(v || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 // "Dec 1, 9:14 PM" for a timestamp (or an email's Date header).
 const fmtWhen = (v) => { const d = new Date(v); return Number.isNaN(d.getTime()) ? '' : d.toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }); };
-const fmtDate = (d) => {
-  if (!d) return '—';
-  const dt = new Date(String(d).length <= 10 ? String(d) + 'T00:00:00' : d);
-  return isNaN(dt) ? d : dt.toLocaleDateString('en-US', { month: 'short', day: '2-digit', year: 'numeric' });
-};
 const today = () => todayLocal();
 const blank = () => ({ type: 'bill', vendor_id: '', vendor_name: '', invoice_number: '', amount: '', bill_date: today(), due_date: '', notes: '' });
 
@@ -27,16 +23,24 @@ const STATUS = {
   declined: { label: 'Declined', cls: 'bg-rose-100 text-rose-700' },
   cleared: { label: 'Cleared', cls: 'bg-emerald-100 text-emerald-700' },
 };
-// Estimate & statement records live alongside bills but aren't money owed.
-const isEstimate = (b) => b.type === 'estimate';
-const isStatement = (b) => b.type === 'statement';
-const isPayable = (b) => !isEstimate(b) && !isStatement(b);
+const Seg = ({ value, onChange, options }) => (
+  <div className="inline-flex rounded-lg border border-slate-200 bg-white p-0.5">
+    {options.map(([k, lbl]) => (
+      <button key={k} type="button" onClick={() => onChange(k)} aria-pressed={value === k}
+        className={`px-3 py-1.5 rounded-md text-sm font-medium whitespace-nowrap ${value === k ? 'bg-slate-800 text-white' : 'text-slate-600 hover:bg-slate-50'}`}>{lbl}</button>
+    ))}
+  </div>
+);
 
 export default function Payables() {
   const [bills, setBills] = useState(null);
-  const [summary, setSummary] = useState(null);
   const [vendors, setVendors] = useState([]);
-  const [tab, setTab] = useState('owed'); // owed | review | paid | all
+  const [tab, setTab] = useState('vendors'); // vendors | review | estimates | statements | paid | void
+  const [q, setQ] = useState('');
+  const [only, setOnly] = useState('all');   // all | owe
+  const [sort, setSort] = useState('name');  // name | owed
+  const [cards, setCards] = useState({});    // vendor key → opened/closed by hand
+  const [pay, setPay] = useState(null);      // what the payment screen is recording for
   const [modal, setModal] = useState(null);
   const [saving, setSaving] = useState(false);
   const [err, setErr] = useState('');
@@ -46,10 +50,7 @@ export default function Payables() {
   const [decide, setDecide] = useState(null); // estimate approve/decline modal
   const [isAdmin] = useState(() => { try { return JSON.parse(localStorage.getItem('user') || '{}').role === 'admin'; } catch { return false; } });
 
-  const load = () => {
-    api.get('/vendor-bills').then(r => setBills(r.data)).catch(() => setBills([]));
-    api.get('/vendor-bills/summary').then(r => setSummary(r.data)).catch(() => {});
-  };
+  const load = () => { api.get('/vendor-bills').then(r => setBills(r.data)).catch(() => setBills(b => b || [])); };
   const loadGmail = () => api.get('/vendor-bills/email-status').then(r => { setGmail(r.data); return r.data; }).catch(() => { setGmail(null); return null; });
   useEffect(load, []);
 
@@ -115,30 +116,43 @@ export default function Payables() {
     } catch { toast.error('Could not open the PDF.'); }
   };
 
+  // Every bill under its vendor, with what is owed to each.
+  const groups = useMemo(() => groupByVendor(bills || [], vendors, today()), [bills, vendors]);
+  const totals = useMemo(() => ({
+    owed: round2(groups.reduce((s, g) => s + g.owed, 0)),
+    overdue: round2(groups.reduce((s, g) => s + g.overdue, 0)),
+    review: groups.reduce((s, g) => s + g.review.length, 0),
+    reviewAmount: round2(groups.reduce((s, g) => s + g.reviewAmount, 0)),
+    owing: groups.filter(g => g.owed > 0).length,
+  }), [groups]);
+  const groupsShown = useMemo(() => {
+    const needle = normName(q);
+    let list = groups;
+    if (only === 'owe') list = list.filter(g => g.owed > 0);
+    if (needle) list = list.filter(g => normName(g.name).includes(needle));
+    return sortGroups(list, sort);
+  }, [groups, q, only, sort]);
+  const isOpen = (g) => (g.key in cards ? cards[g.key] : (g.owed > 0 || g.review.length > 0));
+
   const shown = useMemo(() => {
     const b = bills || [];
-    if (tab === 'owed') return b.filter(x => isPayable(x) && x.status === 'open');
     if (tab === 'review') return b.filter(x => isPayable(x) && x.status === 'pending_review');
     if (tab === 'estimates') return b.filter(isEstimate);
     if (tab === 'statements') return b.filter(isStatement);
     if (tab === 'paid') return b.filter(x => isPayable(x) && x.status === 'paid');
     if (tab === 'void') return b.filter(x => x.status === 'void');
-    return b;
+    return [];
   }, [bills, tab]);
 
-  // Open bills still owed per vendor — used to show a statement's remaining balance.
-  const owedByVendor = useMemo(() => {
-    const m = {};
-    (bills || []).filter(x => isPayable(x) && x.status === 'open').forEach(x => {
-      const k = x.vendor_id || (x.vendor_name || '').toLowerCase();
-      m[k] = (m[k] || 0) + (Number(x.amount) || 0);
-    });
-    return m;
-  }, [bills]);
-  const vendorRemaining = (b) => owedByVendor[b.vendor_id || (b.vendor_name || '').toLowerCase()] || 0;
+  // What is still owed to the vendor a statement came from.
+  const vendorRemaining = (b) => {
+    const v = vendors.find(x => x.id === b.vendor_id);
+    const k = normName(v?.name || b.vendor_name);
+    return groups.find(g => (b.vendor_id && g.vendor_id === b.vendor_id) || normName(g.name) === k)?.owed || 0;
+  };
 
   const setField = (k, v) => setModal(m => ({ ...m, form: { ...m.form, [k]: v } }));
-  const openNew = () => { setErr(''); setModal({ id: null, form: blank() }); };
+  const openNew = (g) => { setErr(''); setModal({ id: null, form: { ...blank(), ...(g ? { vendor_id: g.vendor_id || '', vendor_name: g.vendor_id ? '' : g.name } : {}) } }); };
   const openEdit = (b) => { setErr(''); setModal({ id: b.id, form: { type: b.type === 'refund' || (b.amount || 0) < 0 ? 'refund' : 'bill', vendor_id: b.vendor_id || '', vendor_name: b.vendor_name || '', invoice_number: b.invoice_number || '', amount: Math.abs(b.amount ?? 0) || '', bill_date: (b.bill_date || '').slice(0, 10) || today(), due_date: (b.due_date || '').slice(0, 10), notes: b.notes || '' } }); };
 
   const save = async () => {
@@ -152,13 +166,30 @@ export default function Payables() {
       setModal(null); load();
     } catch (e) { setErr(e.response?.data?.error || 'Could not save'); } finally { setSaving(false); }
   };
-  const act = async (url, body) => { try { await api.post(url, body || {}); load(); } catch (e) { alert(e.response?.data?.error || 'Action failed'); } };
-  const del = async (b) => { if (!window.confirm('Delete this bill?')) return; try { await api.delete(`/vendor-bills/${b.id}`); load(); } catch { alert('Could not delete'); } };
+  const act = async (url, body) => { try { await api.post(url, body || {}); load(); return true; } catch (e) { toast.error(e.response?.data?.error || 'That did not go through'); return false; } };
+  const del = async (b) => { if (!window.confirm('Delete this bill for good? (Use Void if you only want it out of the totals.)')) return; try { await api.delete(`/vendor-bills/${b.id}`); load(); } catch { toast.error('Could not delete'); } };
+
+  // What the vendor cards can do.
+  const cardActions = {
+    onPayVendor: (g, mode) => setPay({ name: g.name, vendor_id: g.vendor_id, vendor_name: g.name, bills: g.open, mode }),
+    onPayBill: (b) => setPay({ name: b.vendor_name || 'Vendor', bills: [b], single: true }),
+    onReview: (b) => setReview(b),
+    onEdit: openEdit,
+    onPdf: viewPdf,
+    onSig: (b) => setSigView(b),
+    onAdd: (g) => openNew(g),
+    onVoid: (b) => { if (window.confirm('Void this bill? It comes out of what you owe. You can bring it back from the Voided tab.')) act(`/vendor-bills/${b.id}/void`); },
+    onDelete: del,
+    onUnpay: (b) => { if (window.confirm(`Put ${b.invoice_number ? `invoice #${b.invoice_number}` : 'this bill'} (${money(b.amount)}) back to owed? Any payments recorded on it are removed.`)) act(`/vendor-bills/${b.id}/unpay`).then(ok => ok && toast.success('Back to owed.')); },
+    onUndo: (g, p) => { if (window.confirm(`Undo the ${money(p.amount)} payment to ${g.name} from ${fmtDate(p.date)}? That money goes back to owed.`)) act('/vendor-bills/undo-payment', p.batch_id ? { batch_id: p.batch_id } : { bill_id: p.bill_id, payment_id: p.payment_id }).then(ok => ok && toast.success('Payment removed.')); },
+  };
+
+  const TABS = [['vendors', 'Vendors'], ['review', `To review${totals.review ? ` (${totals.review})` : ''}`], ['estimates', 'Estimates'], ['statements', 'Statements'], ['paid', 'Paid'], ['void', 'Voided']];
 
   return (
     <div className="animate-fade-in">
-      <PageHeader title="Vendor Bills" subtitle="What you owe your vendors (accounts payable)" icon={<FileStack size={20} />}>
-        <Btn onClick={openNew}><Plus size={16} /> Add bill</Btn>
+      <PageHeader title="Vendor Bills" subtitle="What you owe each vendor, and what you've paid" icon={<FileStack size={20} />}>
+        <Btn onClick={() => openNew()}><Plus size={16} /> Add bill</Btn>
       </PageHeader>
 
       {/* Supplier email import: connection + when it last checked + what it found */}
@@ -225,25 +256,44 @@ export default function Payables() {
         )}
       </Modal>
 
-      <div className="grid grid-cols-3 gap-4 mb-5">
-        <StatCard label="Outstanding" value={summary?.outstanding || 0} prefix="$" decimals={2} icon={<DollarSign size={18} />} color="orange" />
-        <StatCard label="Overdue" value={summary?.overdue || 0} prefix="$" decimals={2} icon={<AlertTriangle size={18} />} color="red" />
-        <StatCard label="To review" value={summary?.to_review || 0} icon={<Clock size={18} />} color="blue" animate={false} />
+      <div className="grid grid-cols-3 gap-3 sm:gap-4 mb-5">
+        <StatCard label="You owe" value={totals.owed} prefix="$" decimals={2} icon={<DollarSign size={18} />} color="orange" sub={totals.owing ? `${totals.owing} vendor${totals.owing === 1 ? '' : 's'}` : 'all paid up'} />
+        <StatCard label="Overdue" value={totals.overdue} prefix="$" decimals={2} icon={<AlertTriangle size={18} />} color="red" />
+        <StatCard label="To review" value={totals.review} icon={<Clock size={18} />} color="blue" animate={false} sub={totals.reviewAmount ? `${money(totals.reviewAmount)} not counted yet` : undefined} onClick={totals.review ? () => setTab('review') : undefined} />
       </div>
 
       <div className="flex flex-wrap gap-2 mb-4">
-        {[['owed', 'Owed'], ['review', 'To review'], ['estimates', 'Estimates'], ['statements', 'Statements'], ['paid', 'Paid'], ['void', 'Voided'], ['all', 'All']].map(([k, lbl]) => (
-          <button key={k} onClick={() => setTab(k)} className={`px-3 py-1.5 rounded-lg text-sm font-medium ${tab === k ? 'bg-blue-600 text-white' : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-50'}`}>{lbl}</button>
+        {TABS.map(([k, lbl]) => (
+          <button key={k} onClick={() => setTab(k)} aria-pressed={tab === k} className={`px-3 py-1.5 rounded-lg text-sm font-medium ${tab === k ? 'bg-blue-600 text-white' : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-50'}`}>{lbl}</button>
         ))}
       </div>
 
-      {bills === null ? <Spinner /> : shown.length === 0 ? (
-        <Empty icon={<FileStack size={22} />} title={tab === 'estimates' ? 'No estimates here' : tab === 'statements' ? 'No statements here' : 'No bills here'}
-          message={tab === 'owed' ? "You're all caught up — nothing owed to vendors."
+      {bills === null ? <Spinner /> : tab === 'vendors' ? (
+        groups.length === 0 ? (
+          <Empty icon={<FileStack size={22} />} title="No vendor bills yet" message="Add a bill, or connect the inbox and supplier invoices will be filed here under each vendor."
+            action={<Btn onClick={() => openNew()}><Plus size={16} /> Add bill</Btn>} />
+        ) : (
+          <>
+            <div className="flex flex-wrap items-center gap-2 mb-4">
+              <SearchInput className="flex-1 basis-56" value={q} onChange={e => setQ(e.target.value)} placeholder="Find a vendor…" icon={<Search size={16} />} />
+              <Seg value={only} onChange={setOnly} options={[['all', `All vendors (${groups.length})`], ['owe', `I owe (${totals.owing})`]]} />
+              <Seg value={sort} onChange={setSort} options={[['name', 'A–Z'], ['owed', 'Most owed']]} />
+            </div>
+            {groupsShown.length === 0 ? (
+              <p className="text-sm text-slate-500 py-8 text-center">{q ? `No vendor matches “${q}”.` : 'You don’t owe any vendor right now.'}</p>
+            ) : (
+              <div className="space-y-3">
+                {groupsShown.map(g => <VendorCard key={g.key} g={g} today={today()} open={isOpen(g)} onToggle={() => setCards(c => ({ ...c, [g.key]: !isOpen(g) }))} a={cardActions} />)}
+              </div>
+            )}
+          </>
+        )
+      ) : shown.length === 0 ? (
+        <Empty icon={<FileStack size={22} />} title={tab === 'estimates' ? 'No estimates here' : tab === 'statements' ? 'No statements here' : 'Nothing here'}
+          message={tab === 'review' ? 'Nothing is waiting for your review.'
             : tab === 'estimates' ? 'Vendor quotes you move here from the review screen will show up here to approve or decline.'
             : tab === 'statements' ? 'Vendor statements you move here from the review screen will show up here to reconcile.'
-            : tab === 'void' ? 'Nothing voided.' : 'Nothing in this view.'}
-          action={tab === 'owed' || tab === 'all' ? <Btn onClick={openNew}><Plus size={16} /> Add bill</Btn> : null} />
+            : tab === 'void' ? 'Nothing voided.' : 'No paid bills yet.'} />
       ) : (
         <Card>
           <div className="overflow-x-auto">
@@ -252,7 +302,7 @@ export default function Payables() {
                 <tr className="text-left text-[11px] uppercase tracking-wide text-slate-400 border-b border-slate-100">
                   <th className="px-5 py-2.5 font-semibold">Vendor</th>
                   <th className="px-5 py-2.5 font-semibold">{tab === 'estimates' ? 'Ref #' : tab === 'statements' ? 'Statement' : 'Invoice #'}</th>
-                  <th className="px-5 py-2.5 font-semibold">{tab === 'statements' ? 'Date' : 'Due'}</th>
+                  <th className="px-5 py-2.5 font-semibold">{tab === 'statements' ? 'Date' : tab === 'paid' ? 'Paid' : 'Due'}</th>
                   <th className="px-5 py-2.5 font-semibold">Status</th>
                   <th className="px-5 py-2.5 font-semibold text-right">{tab === 'statements' ? 'Remaining' : 'Amount'}</th>
                   <th className="px-5 py-2.5"></th>
@@ -265,6 +315,7 @@ export default function Payables() {
                   const isRefundBill = b.type === 'refund' || (!est && !stm && (b.amount || 0) < 0);
                   const st = (isRefundBill && b.status === 'paid') ? { label: 'Refunded', cls: 'bg-violet-100 text-violet-700' } : (STATUS[b.status] || STATUS.open);
                   const remaining = stm ? vendorRemaining(b) : 0;
+                  const partPaid = !est && !stm && balanceOf(b) > 0 && paidOf(b) > 0;
                   return (
                     <tr key={b.id} className="hover:bg-slate-50">
                       <td className="px-5 py-3">
@@ -284,12 +335,12 @@ export default function Payables() {
                         )}
                       </td>
                       <td className="px-5 py-3 text-slate-500">{b.invoice_number || '—'}</td>
-                      <td className={`px-5 py-3 ${overdue ? 'text-red-600 font-semibold' : 'text-slate-500'}`}>{fmtDate(stm ? b.bill_date : b.due_date)}</td>
+                      <td className={`px-5 py-3 ${overdue ? 'text-red-600 font-semibold' : 'text-slate-500'}`}>{fmtDate(stm ? b.bill_date : tab === 'paid' ? (b.paid_at || b.bill_date) : b.due_date)}</td>
                       <td className="px-5 py-3"><span className={`text-xs font-semibold px-2 py-0.5 rounded-full ${st.cls}`}>{st.label}</span></td>
                       <td className="px-5 py-3 text-right font-semibold whitespace-nowrap">
                         {stm
                           ? <span className={remaining > 0 ? 'text-orange-600' : 'text-emerald-600'}>{money(remaining)}{remaining <= 0 ? ' ✓' : ''}</span>
-                          : <span className="text-slate-900">{money(b.amount)}</span>}
+                          : <span className="text-slate-900">{money(partPaid ? balanceOf(b) : b.amount)}{partPaid && <span className="block text-[11px] font-normal text-emerald-700">paid {money(paidOf(b))} of {money(b.amount)}</span>}</span>}
                       </td>
                       <td className="px-5 py-3 text-right whitespace-nowrap">
                         {/* Estimates: approve / decline */}
@@ -298,9 +349,10 @@ export default function Payables() {
                         {/* Statements: mark cleared / reopen */}
                         {stm && b.status !== 'cleared' && <button title="Mark statement cleared" onClick={() => { if (window.confirm(`Confirm this ${b.vendor_name || 'vendor'} statement is cleared / reconciled?`)) act(`/vendor-bills/${b.id}/statement-clear`, { cleared: true }); }} className="text-slate-400 hover:text-emerald-600 p-1"><Check size={16} /></button>}
                         {stm && b.status === 'cleared' && <button title="Reopen statement" onClick={() => act(`/vendor-bills/${b.id}/statement-clear`, { cleared: false })} className="text-slate-400 hover:text-amber-600 p-1"><RotateCcw size={15} /></button>}
-                        {/* Bills: review / mark paid */}
+                        {/* Bills: review / record a payment / put back to owed */}
                         {!est && !stm && b.status === 'pending_review' && <button title="Review invoice" onClick={() => setReview(b)} className="text-blue-600 hover:text-blue-700 p-1"><Eye size={16} /></button>}
-                        {!est && !stm && ['open', 'pending_review'].includes(b.status) && <button title="Mark paid" onClick={() => { if (window.confirm(`Mark ${money(b.amount)} to ${b.vendor_name || 'vendor'} as paid?`)) act(`/vendor-bills/${b.id}/mark-paid`); }} className="text-slate-400 hover:text-emerald-600 p-1"><DollarSign size={16} /></button>}
+                        {!est && !stm && balanceOf(b) > 0 && <button title="Record a payment" onClick={() => cardActions.onPayBill(b)} className="text-slate-400 hover:text-emerald-600 p-1"><DollarSign size={16} /></button>}
+                        {!est && !stm && b.status === 'paid' && !isRefundBill && <button title="Not paid after all — put it back to owed" onClick={() => cardActions.onUnpay(b)} className="text-slate-400 hover:text-amber-600 p-1"><RotateCcw size={15} /></button>}
                         {/* View PDF (any type that has one, except while in the review modal path) */}
                         {b.attachment?.has_data && !(!est && !stm && b.status === 'pending_review') && <button title="View PDF" onClick={() => viewPdf(b.id)} className="text-slate-400 hover:text-blue-600 p-1"><FileText size={15} /></button>}
                         <button title="Edit" onClick={() => openEdit(b)} className="text-slate-400 hover:text-blue-600 p-1"><Pencil size={15} /></button>
@@ -317,6 +369,8 @@ export default function Payables() {
           </div>
         </Card>
       )}
+
+      {pay && <PayModal target={pay} onClose={() => setPay(null)} onSaved={() => { setPay(null); load(); }} />}
 
       <Modal open={!!modal} onClose={() => setModal(null)} title={modal?.id ? 'Edit bill' : 'Add vendor bill'}
         footer={<><Btn variant="outline" onClick={() => setModal(null)}>Cancel</Btn><Btn onClick={save} loading={saving}>{modal?.id ? 'Save' : 'Add bill'}</Btn></>}>
@@ -343,6 +397,7 @@ export default function Payables() {
               <Input label="Due date" type="date" value={modal.form.due_date} onChange={e => setField('due_date', e.target.value)} />
             </div>
             <Textarea label="Notes (optional)" value={modal.form.notes} onChange={e => setField('notes', e.target.value)} placeholder="What this bill is for" />
+            {modal.id && <p className="text-xs text-slate-400">To move this bill under a different vendor, pick that vendor above and save.</p>}
           </div>
         )}
       </Modal>

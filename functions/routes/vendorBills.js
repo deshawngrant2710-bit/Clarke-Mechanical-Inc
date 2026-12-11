@@ -7,6 +7,7 @@ const { v4: uuid } = require('uuid');
 const { list, getById, create, update, remove } = require('../lib/db');
 const { authMiddleware, requireRole } = require('../middleware/auth');
 const { extractInvoice } = require('../lib/invoiceExtract');
+const ledger = require('../lib/vendorLedger');
 let notify; try { ({ notify } = require('../lib/notify')); } catch { notify = async () => {}; }
 
 const router = express.Router();
@@ -38,20 +39,87 @@ router.get('/', async (req, res) => {
   let items = await list('vendor_bills');
   if (req.query.status) items = items.filter(b => b.status === req.query.status);
   items.sort((a, b) => (b.created_at || '').localeCompare(a.created_at || ''));
-  res.json(items.map(b => ({ ...b, attachment: b.attachment ? { filename: b.attachment.filename, has_data: !!b.attachment.data } : null })));
+  res.json(items.map(b => ({ ...ledger.withBalance(b), attachment: b.attachment ? { filename: b.attachment.filename, has_data: !!b.attachment.data } : null })));
 });
 
-// GET /api/vendor-bills/summary — totals for dashboard + reports.
+// GET /api/vendor-bills/summary — totals for dashboard + reports. "Outstanding" is
+// what is still owed on approved bills (after part-payments); bills waiting for
+// review are counted separately until someone approves them.
 router.get('/summary', async (req, res) => {
-  const bills = (await list('vendor_bills')).filter(PAYABLE);
-  const t = today();
-  const owed = bills.filter(b => OWED.includes(b.status));
-  res.json({
-    outstanding: round2(owed.reduce((s, b) => s + (b.amount || 0), 0)),
-    overdue: round2(owed.filter(b => b.due_date && b.due_date < t).reduce((s, b) => s + (b.amount || 0), 0)),
-    to_review: bills.filter(b => b.status === 'pending_review').length,
-    open_count: owed.length,
-  });
+  res.json(ledger.totals(await list('vendor_bills'), today()));
+});
+
+// ---- payments ------------------------------------------------------------------
+const money = (n) => `$${round2(n).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+const billLabel = (b) => (b.invoice_number ? `#${b.invoice_number}` : 'a bill');
+
+// POST /api/vendor-bills/pay-vendor — record money paid to ONE vendor and spread it
+// over that vendor's approved bills, oldest first.
+//   { bill_ids, mode: 'full' | 'amount' | 'owe', amount, date, method, note, vendor_id, vendor_name }
+//   full    pay off everything owed on those bills
+//   amount  "I paid them this much"
+//   owe     "I now owe them this much" — the difference is recorded as paid; if the
+//           figure is HIGHER than the bills on file, a "Previous balance" bill is added.
+router.post('/pay-vendor', async (req, res) => {
+  const body = req.body || {};
+  const ids = Array.isArray(body.bill_ids) ? [...new Set(body.bill_ids.map(String))].slice(0, 500) : [];
+  const mode = ['full', 'amount', 'owe'].includes(body.mode) ? body.mode : 'amount';
+  const bills = (await Promise.all(ids.map(id => getById('vendor_bills', id)))).filter(b => b && ledger.balanceOf(b) > 0);
+  const total = round2(bills.reduce((s, b) => s + ledger.balanceOf(b), 0));
+  const typed = round2(body.amount);
+  if (mode !== 'full' && !(Number.isFinite(Number(body.amount)) && typed >= 0)) return res.status(400).json({ error: 'Enter an amount' });
+
+  let pay = 0, added = null;
+  if (mode === 'full') pay = total;
+  else if (mode === 'amount') {
+    if (!(typed > 0)) return res.status(400).json({ error: 'Enter an amount greater than zero' });
+    if (typed > total + 0.004) return res.status(400).json({ error: total > 0 ? `That is more than you owe this vendor (${money(total)}). To pay it all, choose Paid in full.` : 'Nothing is owed to this vendor right now.' });
+    pay = typed;
+  } else if (typed < total - 0.004) pay = round2(total - typed);
+  else if (typed > total + 0.004) {
+    const vendorName = String(body.vendor_name || '').trim() || bills[0]?.vendor_name || null;
+    if (!body.vendor_id && !vendorName) return res.status(400).json({ error: 'Choose a vendor' });
+    added = await create('vendor_bills', uuid(), {
+      vendor_id: body.vendor_id || bills[0]?.vendor_id || null, vendor_name: vendorName,
+      invoice_number: null, amount: round2(typed - total), bill_date: today(), due_date: null, line_items: [],
+      notes: `Previous balance — added when the amount owed was set to ${money(typed)}${String(body.note || '').trim() ? ` · ${String(body.note).trim().slice(0, 200)}` : ''}`,
+      type: 'bill', status: 'open', source: 'balance',
+      approved_at: new Date().toISOString(), approved_by: req.user.name,
+      created_by: req.user.name, created_at: new Date().toISOString(),
+    });
+  }
+  if (mode === 'full' && !(pay > 0)) return res.status(400).json({ error: 'Nothing is owed to this vendor right now.' });
+
+  const applied = [];
+  if (pay > 0) {
+    const batch = uuid();
+    const note = mode === 'owe' ? [`Balance set to ${money(typed)}`, String(body.note || '').trim()].filter(Boolean).join(' · ') : body.note;
+    for (const part of ledger.allocate(bills, pay)) {
+      const p = ledger.newPayment({ amount: part.apply, date: body.date, method: body.method, note, by: req.user.name, batch_id: batch }, today());
+      await update('vendor_bills', part.bill.id, ledger.patchWithPayment(part.bill, p));
+      applied.push({ id: part.bill.id, invoice_number: part.bill.invoice_number || null, amount: part.apply, paid_off: part.paid_off });
+    }
+  }
+  res.json({ ok: true, paid: round2(applied.reduce((s, a) => s + a.amount, 0)), owed_before: total, owed_after: mode === 'owe' ? typed : round2(total - pay), applied, added: added ? { id: added.id, amount: added.amount } : null });
+});
+
+// POST /api/vendor-bills/undo-payment { bill_id, payment_id } or { batch_id } — take a
+// recorded payment back off (the bills it paid go back to owed).
+router.post('/undo-payment', async (req, res) => {
+  const { bill_id, payment_id, batch_id } = req.body || {};
+  if (!batch_id && !(bill_id && payment_id)) return res.status(400).json({ error: 'Which payment?' });
+  const bills = batch_id
+    ? (await list('vendor_bills')).filter(b => ledger.paymentsOf(b).some(p => p.batch_id === batch_id))
+    : [await getById('vendor_bills', bill_id)].filter(Boolean);
+  let removed = 0;
+  for (const b of bills) {
+    const keep = ledger.paymentsOf(b).filter(p => (batch_id ? p.batch_id !== batch_id : p.id !== payment_id));
+    if (keep.length === ledger.paymentsOf(b).length) continue;
+    removed += ledger.paymentsOf(b).length - keep.length;
+    await update('vendor_bills', b.id, ledger.patchAfterChange(b, keep));
+  }
+  if (!removed) return res.status(404).json({ error: 'That payment was not found' });
+  res.json({ ok: true, removed });
 });
 
 // ---- supplier email import -----------------------------------------------------
@@ -137,7 +205,13 @@ router.post('/', async (req, res) => {
 router.put('/:id', async (req, res) => {
   const existing = await getById('vendor_bills', req.params.id);
   if (!existing) return res.status(404).json({ error: 'Bill not found' });
-  res.json(await update('vendor_bills', req.params.id, clean(req.body)));
+  const data = clean(req.body);
+  // A refund / credit is stored as a negative amount — keep it that way when edited.
+  if (existing.type === 'refund' || (Number(existing.amount) || 0) < 0) data.amount = -Math.abs(data.amount);
+  // If payments were recorded on it, a changed amount can change whether it's paid off.
+  const pays = ledger.paymentsOf(existing);
+  const extra = pays.length && ledger.isPayable(existing) && ['open', 'paid'].includes(existing.status) ? ledger.patchAfterChange(existing, pays, data.amount) : {};
+  res.json(ledger.withBalance(await update('vendor_bills', req.params.id, { ...data, ...extra })));
 });
 
 // Approve an imported (pending_review) bill → it now counts as owed.
@@ -153,15 +227,49 @@ router.post('/:id/approve', async (req, res) => {
   res.json(await update('vendor_bills', req.params.id, patch));
 });
 
-// Mark a bill paid (records how/when; actual money movement is separate).
+// POST /api/vendor-bills/:id/pay { full?: true, amount, date, method, note } — record a
+// payment toward ONE bill. Part-payments leave the rest owed.
+router.post('/:id/pay', async (req, res) => {
+  const b = await getById('vendor_bills', req.params.id);
+  if (!b) return res.status(404).json({ error: 'Bill not found' });
+  if (!ledger.isPayable(b) || !['open', 'pending_review'].includes(b.status)) return res.status(400).json({ error: 'This one is not waiting to be paid' });
+  const owed = b.status === 'open' ? ledger.balanceOf(b) : ledger.reviewAmountOf(b);
+  if (!(owed > 0)) return res.status(400).json({ error: 'Nothing is owed on this bill' });
+  const amount = req.body?.full ? owed : round2(req.body?.amount);
+  if (!(amount > 0)) return res.status(400).json({ error: 'Enter an amount greater than zero' });
+  if (amount > owed + 0.004) return res.status(400).json({ error: `That is more than what is owed on ${billLabel(b)} (${money(owed)})` });
+  const p = ledger.newPayment({ amount, date: req.body?.date, method: req.body?.method, note: req.body?.note, by: req.user.name }, today());
+  res.json(ledger.withBalance(await update('vendor_bills', b.id, ledger.patchWithPayment(b, p))));
+});
+
+// POST /api/vendor-bills/:id/unpay — "this was not actually paid": removes every
+// payment recorded on the bill and puts it back to owed.
+router.post('/:id/unpay', async (req, res) => {
+  const b = await getById('vendor_bills', req.params.id);
+  if (!b) return res.status(404).json({ error: 'Bill not found' });
+  if (!ledger.isPayable(b) || (Number(b.amount) || 0) <= 0 || !['open', 'paid'].includes(b.status)) return res.status(400).json({ error: 'This one cannot be reopened' });
+  res.json(ledger.withBalance(await update('vendor_bills', b.id, {
+    payments: [], amount_paid: 0, status: 'open', paid_at: null, paid_method: null,
+    reopened_by: req.user.name, reopened_at: new Date().toISOString(),
+  })));
+});
+
+// Mark a bill paid in full (kept for older app versions; records the rest as one payment).
 router.post('/:id/mark-paid', async (req, res) => {
   const b = await getById('vendor_bills', req.params.id);
   if (!b) return res.status(404).json({ error: 'Bill not found' });
+  const sign = req.body?.signature ? { approval_signature: req.body.signature, approved_by: (req.body?.signer || '').trim() || req.user.name, approved_at: new Date().toISOString() } : {};
+  const isRefund = (Number(b.amount) || 0) < 0 || req.body?.method === 'refund';
+  const owed = b.status === 'open' ? ledger.balanceOf(b) : ledger.reviewAmountOf(b);
+  if (!isRefund && owed > 0) {
+    const p = ledger.newPayment({ amount: owed, date: String(req.body?.paid_at || '').slice(0, 10), method: req.body?.method, by: req.user.name }, today());
+    return res.json(await update('vendor_bills', b.id, { ...ledger.patchWithPayment(b, p), ...sign }));
+  }
   res.json(await update('vendor_bills', req.params.id, {
     status: 'paid', paid_at: req.body?.paid_at || new Date().toISOString(),
     paid_method: (req.body?.method || '').trim() || null, paid_by: req.user.name,
-    ...((Number(b.amount) || 0) < 0 || req.body?.method === 'refund' ? { type: 'refund' } : {}),
-    ...(req.body?.signature ? { approval_signature: req.body.signature, approved_by: (req.body?.signer || '').trim() || req.user.name, approved_at: new Date().toISOString() } : {}),
+    ...(isRefund ? { type: 'refund' } : {}),
+    ...sign,
   }));
 });
 
