@@ -89,6 +89,14 @@ function renderPdf(jsPDFCtor, opts) {
   line(L, y, R, y, NAVY, 2);
   y += 18;
 
+  // A proposal's own title (e.g. "Boiler Replacement"), so the customer sees what it is for.
+  if (isProposal && plain(doc.title)) {
+    setFont(13, 'bold', INK);
+    const tl = pdf.splitTextToSize(plain(doc.title), R - L);
+    pdf.text(tl, L, y);
+    y += tl.length * 16 + 10;
+  }
+
   /* ---------------- Meta (right column) ---------------- */
   const metaRows = [
     [`${isReceipt ? 'Receipt' : isQuote ? 'Estimate' : isProposal ? 'Proposal' : 'Invoice'} #`, number || ''],

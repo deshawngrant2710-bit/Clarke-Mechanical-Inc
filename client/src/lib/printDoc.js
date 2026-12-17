@@ -433,6 +433,7 @@ function buildEstimateHtml({ doc, business = {}, customer = {}, variant = 'quote
       <div class="brand"><img src="${LOGO_URL}" alt="${esc(bizName)}" /></div>
 
       <div class="title-wrap"><span class="rule"></span><h1 class="title">${isInv ? 'INVOICE' : isProp ? (doc.doc_title || 'PROPOSAL') : 'SERVICE ESTIMATE'}</h1><span class="rule"></span></div>
+      ${isProp && doc.title ? `<div style="text-align:center;font-size:18px;font-weight:700;color:#111;margin:-4px 0 14px;">${esc(doc.title)}</div>` : ''}
 
       <div class="meta">
         <div class="mrow"><span class="mlabel">${isInv ? 'Invoice' : isProp ? 'Proposal' : 'Estimate'} #:</span><span class="mval">${esc(number)}</span></div>
