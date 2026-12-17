@@ -63,7 +63,10 @@ export function renderPdf(jsPDFCtor, opts) {
     pdf.setFontSize(size);
     pdf.setTextColor(color[0], color[1], color[2]);
   };
+  // Proposals and service agreements read like a written contract: no ruled lines
+  // (nothing else about them changes).
   const line = (x1, y1, x2, y2, color = LINE, w = 0.8) => {
+    if (isProposal) return;
     pdf.setDrawColor(color[0], color[1], color[2]);
     pdf.setLineWidth(w);
     pdf.line(x1, y1, x2, y2);

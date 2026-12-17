@@ -319,7 +319,7 @@ function buildEstimateHtml({ doc, business = {}, customer = {}, variant = 'quote
       <td class="r">${money(it.total)}</td>
     </tr>`).join('');
   // Keep the ruled-form look even on short estimates.
-  const filler = Array.from({ length: Math.max(0, 8 - (doc.items || []).length) },
+  const filler = isProp ? '' : Array.from({ length: Math.max(0, 8 - (doc.items || []).length) },
     () => '<tr><td class="desc">&nbsp;</td><td class="c"></td><td class="r"></td><td class="r"></td></tr>').join('');
 
   const services = [
@@ -406,9 +406,19 @@ function buildEstimateHtml({ doc, business = {}, customer = {}, variant = 'quote
     .fc { display: flex; align-items: center; gap: 10px; flex: 1; }
     .fc-ico { width: 26px; height: 26px; border-radius: 50%; border: 1.5px solid rgba(255,255,255,.85); display: inline-flex; align-items: center; justify-content: center; flex: none; }
     .fc-val { font-size: 11.5px; border-bottom: 1px solid rgba(255,255,255,.55); flex: 1; padding-bottom: 2px; }
+    /* Proposals / contracts: the same document with every ruled line taken out, so it
+       reads like a written contract instead of a form. */
+    .nolines .mval, .nolines .fval, .nolines .cols .col + .col, .nolines table.items th, .nolines table.items td,
+    .nolines .scope-box, .nolines .tot .tval, .nolines .tot .grand .tval, .nolines .band, .nolines .band .bcol + .bcol,
+    .nolines .signbox, .nolines .fc-val { border: 0 !important; }
+    .nolines .title-wrap .rule { display: none; }
+    .nolines table.items td { height: auto; }
+    .nolines .scope-box { padding: 0; min-height: 0; }
+    .nolines .signbox { padding: 0; }
+    .nolines .frow.blank { display: none; }
     .fc-sep { width: 1px; align-self: stretch; background: rgba(255,255,255,.4); margin: 0 18px; }
     @media print { .page { padding: 16px 26px 0; } table.items tr { page-break-inside: avoid; } .footband { margin: 0 -26px; } }
-  </style></head><body>
+  </style></head><body${isProp ? ' class="nolines"' : ''}>
     <div class="page">
       <svg class="corner" viewBox="0 0 260 230" preserveAspectRatio="none">
         <defs>
@@ -473,7 +483,7 @@ function buildEstimateHtml({ doc, business = {}, customer = {}, variant = 'quote
       ${isProp && (doc.milestones || []).length ? `
       <div style="margin:0 0 18px;">
         <h3 style="margin:0 0 8px;font-size:12.5px;font-weight:800;color:#0b2265;">PAYMENT SCHEDULE:</h3>
-        ${doc.milestones.map(m => `<div style="display:flex;justify-content:space-between;gap:12px;border-bottom:1px solid #e5e7eb;padding:5px 0;font-size:12px;"><span>${esc(m.label || '')}${m.due ? ` &middot; ${fmtDate(m.due)}` : ''}</span><span style="font-weight:600;white-space:nowrap;">${m.percent != null && m.percent !== '' ? `${m.percent}%&nbsp;&nbsp;` : ''}${money(m.amount)}</span></div>`).join('')}
+        ${doc.milestones.map(m => `<div style="display:flex;justify-content:space-between;gap:12px;padding:5px 0;font-size:12px;"><span>${esc(m.label || '')}${m.due ? ` &middot; ${fmtDate(m.due)}` : ''}</span><span style="font-weight:600;white-space:nowrap;">${m.percent != null && m.percent !== '' ? `${m.percent}%&nbsp;&nbsp;` : ''}${money(m.amount)}</span></div>`).join('')}
       </div>` : ''}
 
       <div class="band">
@@ -520,7 +530,8 @@ function buildEstimateHtml({ doc, business = {}, customer = {}, variant = 'quote
     ${autoPrint ? '<script>window.onload=function(){setTimeout(function(){window.print();},300);};</script>' : ''}
   </body></html>`;
 
-  return html;
+  // With the lines gone, a field that has nothing filled in would be a bare label — leave it out.
+  return isProp ? html.replace(/<div class="frow">(<span class="flabel"[^>]*>[^<]*<\/span><span class="fval"><\/span><\/div>)/g, '<div class="frow blank">$1') : html;
 }
 
 // Builds a branded customer account statement (a summary of a customer's invoices
