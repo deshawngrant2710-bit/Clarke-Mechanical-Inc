@@ -25,7 +25,7 @@ const emptyMilestone = () => ({ label: '', percent: '', amount: '', due: '' });
 const blank = () => ({
   customer_id: '', title: '', status: 'draft', issue_date: today(), expiry_date: '',
   prepared_by: '', service_address: '', body: '', items: [], milestones: [],
-  tax_rate: 0.08875, discount: 0, deposit: 0,
+  tax_rate: 0.08875, discount: 0, discount_pct: 0, deposit: 0,
 });
 
 function paymentLines() {
@@ -87,6 +87,8 @@ export default function Proposals() {
       items: (data.items || []).map(i => ({ description: i.description || '', note: i.note || '', quantity: i.quantity ?? 1, unit_price: i.unit_price ?? 0 })),
       milestones: (data.milestones || []).map(m => ({ label: m.label || '', percent: m.percent ?? '', amount: m.amount ?? '', due: m.due || '' })),
       tax_rate: data.tax_rate ?? 0.08875, discount: data.discount || 0, deposit: data.deposit || 0,
+      // The discount is typed as a percent (like invoices and quotes) and saved as an amount.
+      discount_pct: data.subtotal > 0 && data.discount ? Math.round((data.discount / data.subtotal) * 10000) / 100 : 0,
       signature: data.signature || null,
     }); }
     catch { toast.error('Could not open proposal'); }
@@ -96,7 +98,8 @@ export default function Proposals() {
 
   // Live totals
   const subtotal = (editing?.items || []).reduce((s, i) => s + (Number(i.quantity) || 0) * (Number(i.unit_price) || 0), 0);
-  const discount = Math.min(Math.max(Number(editing?.discount) || 0, 0), subtotal);
+  const discountPct = Math.min(Math.max(Number(editing?.discount_pct) || 0, 0), 100);
+  const discount = +(subtotal * discountPct / 100).toFixed(2);
   const tax = (subtotal - discount) * (Number(editing?.tax_rate) || 0);
   const total = subtotal - discount + tax;
 
@@ -109,7 +112,8 @@ export default function Proposals() {
     if (!editing.title.trim()) return toast.error('Give the proposal a title');
     setBusy(send ? 'send' : 'save');
     try {
-      const payload = { ...editing };
+      const payload = { ...editing, discount };
+      delete payload.discount_pct;
       let id = editId;
       if (id) { await api.put(`/proposals/${id}`, payload); }
       else { const { data } = await api.post('/proposals', payload); id = data.id; setEditId(id); }
@@ -323,6 +327,10 @@ export default function Proposals() {
             {editing.items.length > 0 && (
               <div className="mt-3 grid grid-cols-2 gap-2 max-w-xs ml-auto text-sm">
                 <span className="text-slate-500">Subtotal</span><span className="text-right tabular-nums">{money(subtotal)}</span>
+                <span className="text-slate-500 flex items-center gap-1">Discount
+                  <input type="number" min="0" max="100" step="0.1" aria-label="Discount percent" value={editing.discount_pct || ''} onChange={e => setField('discount_pct', e.target.value)} placeholder="0" className="w-16 px-2 py-1 border border-slate-300 rounded text-right" />
+                  <span>%</span>
+                </span><span className="text-right tabular-nums text-emerald-600">{discount ? `−${money(discount)}` : money(0)}</span>
                 <span className="text-slate-500 flex items-center gap-1">Tax %
                   <input type="number" step="0.001" value={((Number(editing.tax_rate) || 0) * 100)} onChange={e => setField('tax_rate', (Number(e.target.value) || 0) / 100)} className="w-16 px-2 py-1 border border-slate-300 rounded text-right" />
                 </span><span className="text-right tabular-nums">{money(tax)}</span>

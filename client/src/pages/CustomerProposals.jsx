@@ -91,8 +91,13 @@ export default function CustomerProposals() {
                   ))}
                 </tbody>
               </table>
-              <div className="flex justify-end gap-6 px-4 py-3 bg-slate-50 text-sm">
-                <span className="text-slate-500">Total</span><span className="font-bold text-slate-900">{money(open.total)}</span>
+              <div className="px-4 py-3 bg-slate-50 text-sm">
+                <div className="ml-auto max-w-[16rem] space-y-1">
+                  {(open.discount > 0 || open.tax_amount > 0) && <div className="flex justify-between gap-6"><span className="text-slate-500">Subtotal</span><span className="text-slate-700 tabular-nums">{money(open.subtotal)}</span></div>}
+                  {open.discount > 0 && <div className="flex justify-between gap-6"><span className="text-slate-500">Discount</span><span className="text-emerald-600 tabular-nums">−{money(open.discount)}</span></div>}
+                  {open.tax_amount > 0 && <div className="flex justify-between gap-6"><span className="text-slate-500">Tax</span><span className="text-slate-700 tabular-nums">{money(open.tax_amount)}</span></div>}
+                  <div className="flex justify-between gap-6"><span className="text-slate-500">Total</span><span className="font-bold text-slate-900 tabular-nums">{money(open.total)}</span></div>
+                </div>
               </div>
             </div>
           )}
